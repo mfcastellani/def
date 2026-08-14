@@ -1,0 +1,137 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "DefLang",
+  "scopeName": "source.def",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#variable-declaration" },
+    { "include": "#keywords" },
+    { "include": "#logical-operators" },
+    { "include": "#boolean-literals" },
+    { "include": "#storage-types" },
+    { "include": "#constant-caps" },
+    { "include": "#parameter-declaration" },
+    { "include": "#member-access" },
+    { "include": "#function-calls" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "name": "comment.line.double-slash.def",
+      "match": "//.*$"
+    },
+
+    "strings": {
+      "patterns": [
+        { "include": "#triple-string" },
+        { "include": "#double-string" }
+      ]
+    },
+    "triple-string": {
+      "name": "string.quoted.triple.def",
+      "begin": "\"\"\"",
+      "end": "\"\"\"",
+      "patterns": [
+        { "include": "#interpolation" }
+      ]
+    },
+    "double-string": {
+      "name": "string.quoted.double.def",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        { "name": "constant.character.escape.def", "match": "\\\\[nrt\\\\\"]" },
+        { "include": "#interpolation" }
+      ]
+    },
+    "interpolation": {
+      "name": "meta.embedded.line.def",
+      "begin": "\\{\\{",
+      "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.def" } },
+      "end": "\\}\\}",
+      "endCaptures": { "0": { "name": "punctuation.section.embedded.end.def" } },
+      "patterns": [
+        { "include": "#numbers" },
+        { "include": "#member-access" },
+        { "include": "#function-calls" },
+        { "include": "#operators" },
+        { "include": "#punctuation" }
+      ]
+    },
+
+    "numbers": {
+      "patterns": [
+        { "name": "constant.numeric.float.def", "match": "\\b\\d+\\.\\d+\\b" },
+        { "name": "constant.numeric.integer.def", "match": "\\b\\d+\\b" }
+      ]
+    },
+
+    "keywords": {
+      "name": "keyword.control.def",
+      "match": "\\b(def|as|const|match|for|in|while|do|if|else)\\b"
+    },
+
+    "logical-operators": {
+      "name": "keyword.operator.logical.def",
+      "match": "\\b(and|or|not)\\b"
+    },
+
+    "boolean-literals": {
+      "name": "constant.language.boolean.def",
+      "match": "\\b(true|false)\\b"
+    },
+
+    "storage-types": {
+      "name": "storage.type.def",
+      "match": "\\b(integer|float|string|boolean|array|tuple|datetime|request|mock|file|response|function|imported|envvars)\\b"
+    },
+
+    "constant-caps": {
+      "name": "constant.language.def",
+      "match": "\\b[A-Z][A-Z0-9_]*\\b"
+    },
+
+    "variable-declaration": {
+      "match": "\\b(def)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "keyword.control.def" },
+        "2": { "name": "variable.other.def" }
+      }
+    },
+
+    "parameter-declaration": {
+      "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s+(as)\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\b",
+      "captures": {
+        "1": { "name": "variable.parameter.def" },
+        "2": { "name": "keyword.control.def" },
+        "3": { "name": "storage.type.def" }
+      }
+    },
+
+    "member-access": {
+      "match": "(\\.)([a-zA-Z_][a-zA-Z0-9_]*)",
+      "captures": {
+        "1": { "name": "punctuation.accessor.def" },
+        "2": { "name": "entity.name.function.member.def" }
+      }
+    },
+
+    "function-calls": {
+      "match": "\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?=\\()",
+      "name": "entity.name.function.def"
+    },
+
+    "operators": {
+      "match": "(==|!=|>=|<=|=>|\\+=|-=|\\.\\.|[+\\-*/%<>=])",
+      "name": "keyword.operator.def"
+    },
+
+    "punctuation": {
+      "match": "[()\\[\\],]",
+      "name": "punctuation.def"
+    }
+  }
+}

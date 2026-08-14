@@ -72,6 +72,7 @@ cargo run -- run examples/types/integer.def
 - **JSON path** — extract and assert on response fields with `res.json("$.user.name")`
 - **Snapshot assertions** — save a response baseline with `.snapshot()` and validate structural consistency on every run with `res.assert_snapshot()`
 - **HTML support** — query HTML responses with CSS selectors (`res.html()`, `res.html_all()`, `res.html_attr()`), regex matching (`res.body_matches()`), and submit forms with `.form_from()` and `.fdef` files
+- **XML support** — query XML responses with a path syntax (`res.xml()`, `res.xml_all()`, `res.xml_attr()`, `res.xml_exists()`) and send XML request bodies with `.type(XML)`
 - **Text files** — read, write, and append text files with `file(READ|WRITE|APPEND)`; line-by-line iteration with `eof()` and `read_line()`, or whole-file with `read_all()`
 
 ## Documentation
@@ -82,6 +83,7 @@ cargo run -- run examples/types/integer.def
 | [Requests](docs/requests.md) | HTTP client, builder API, response methods, headers, body, retry, expect, inspect |
 | [Mocks](docs/mocks.md) | Intercept requests with pre-configured responses |
 | [JSON Assertions](docs/json.md) | `json(path)` and `json_exists(path)` on response bodies |
+| [XML Assertions](docs/xml.md) | `xml(path)`, `xml_all(path)`, `xml_attr(path, attr)`, and `xml_exists(path)` on response bodies |
 | [Snapshots](docs/requests.md#snapshots) | Save response baselines and validate structural consistency with `assert_snapshot()` |
 | [Imports](docs/imports.md) | Multi-file workflows and module organization |
 | [Environment Variables](docs/envvars.md) | `.edef` files and `from_env_var` |
@@ -152,6 +154,7 @@ The `examples/` directory is organized by topic:
 examples/
 ├── assertions/        # assert(), json() assertions, and assert_snapshot() for structural validation
 ├── html/              # HTML scraping with CSS selectors, regex matching, and form submission
+├── xml/               # XML response querying with a path syntax, and .type(XML) request bodies
 ├── brazilian_docs/    # CPF and CNPJ generators
 ├── language/          # control flow, loops, imports, functions
 ├── types/             # one file per type

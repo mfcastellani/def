@@ -1,0 +1,48 @@
+// XML scraping example
+// Demonstrates xml, xml_all, xml_attr, and xml_exists on an XML response.
+// The body is loaded from data/catalog.xml via mock.body_from().
+
+def catalog_mock as mock(GET, "https://deflang.dev/catalog.xml")
+  .header("Content-Type", "application/xml")
+  .body_from("data/catalog.xml")
+  .reply(200)
+
+def res as response(
+  request(GET)
+    .path("https://deflang.dev/catalog.xml")
+    .with_mocks(catalog_mock)
+    .do()
+)
+
+assert(res.ok())
+
+// xml — text content of first matching element
+def title as string(res.xml("/catalog/title"))
+assert(title == "DefLang Docs")
+
+// xml — indexed sibling access
+def second_feature as string(res.xml("/catalog/feature[1]"))
+assert(second_feature == "Fluent HTTP client")
+
+// xml_all — all matching siblings; declare as array() then assign
+def feature_list as array()
+feature_list = res.xml_all("/catalog/feature")
+
+assert(feature_list[0] == "Typed variables")
+assert(feature_list[1] == "Fluent HTTP client")
+assert(feature_list[2] == "Mocks and snapshots")
+
+// xml_attr — attribute value of the matched element
+def first_feature_id as string(res.xml_attr("/catalog/feature", "id"))
+assert(first_feature_id == "1")
+
+// xml_exists — presence check without erroring
+assert(res.xml_exists("/catalog/source"))
+assert(not res.xml_exists("/catalog/missing"))
+
+def source as string(res.xml("/catalog/source"))
+
+print("title:    {{title}}")
+print("features: {{feature_list[0]}}, {{feature_list[1]}}, {{feature_list[2]}}")
+print("source:   {{source}}")
+print("all xml assertions passed")

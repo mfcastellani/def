@@ -39,6 +39,7 @@ local_examples=(
   "examples/text_files/read_all.def"
   "examples/text_files/write_file.def"
   "examples/text_files/append_file.def"
+  "examples/xml/scraping.def"
 )
 
 http_examples=(
@@ -48,6 +49,7 @@ http_examples=(
   "examples/body/request_body_json.def"
   "examples/body/request_body_text.def"
   "examples/jsonplaceholder/main.def"
+  "examples/xml/note_example.def"
 )
 
 examples=("${local_examples[@]}")

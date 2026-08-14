@@ -28,7 +28,7 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `.query_string_from(path)`     | Load query params from a `.qdef` file                                  |
 | `.body_from(path)`             | Load body from a `.jdef` or `.tdef` file; infers `Content-Type` automatically |
 | `.form_from(path)`             | Load form fields from a `.fdef` file; sets `Content-Type: application/x-www-form-urlencoded` |
-| `.type(JSON\|TEXT)`            | Override `Content-Type` header (`application/json` or `text/plain`)    |
+| `.type(JSON\|TEXT\|XML)`       | Override `Content-Type` header (`application/json`, `text/plain`, or `application/xml`) |
 | `.with_var(variable)`          | Register a variable for template substitution                          |
 | `.retries(n)`                  | Retry the request up to `n` times on network failure                   |
 | `.fixed_backoff(ms)`           | Wait `ms` milliseconds between retries (constant)                      |
@@ -62,6 +62,10 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `headers()`             | `array`    | all headers as `tuple(name, value)` elements      |
 | `json(path)`            | value      | extract a value from a JSON body by path          |
 | `json_exists(path)`     | `boolean`  | true when the JSON path exists in the body        |
+| `xml(path)`             | `string`   | text content of the first element matching the XML path |
+| `xml_all(path)`         | `array`    | text content of all elements matching the XML path |
+| `xml_attr(path, attr)`  | `string`   | attribute value of the element matching the XML path |
+| `xml_exists(path)`      | `boolean`  | true when the XML path exists in the body         |
 | `expect(predicate)`     | `response` | assert a condition; returns self for chaining     |
 | `inspect()`             | `response` | print response details to stdout; returns self    |
 | `assert_snapshot()`     | `response` | assert the response structure matches the saved snapshot; returns self |
@@ -501,4 +505,71 @@ def items as array()
 items = res.html_all("li")
 
 def repo as string(res.html_attr("a.source", "href"))
+```
+
+## XML Responses
+
+Four response methods support querying XML bodies using a slash-separated path syntax. See [XML Assertions](xml.md) for the full path syntax reference.
+
+### xml(path)
+
+Returns the trimmed text content of the **first** element matching the path. Errors if no element matches.
+
+```def
+assert(res.xml("/user/name") == "Marcelo")
+assert(res.xml("/items/item[1]") == "second")
+```
+
+### xml_all(path)
+
+Returns an array of trimmed text content for **all** sibling elements matching the last path segment. Declare the variable as `array()` and assign:
+
+```def
+def names as array()
+names = res.xml_all("/users/user")
+
+for name in names (
+  print("name: {{name}}")
+)
+```
+
+### xml_attr(path, attribute)
+
+Returns the attribute value of the element matching the path. Errors if the element or attribute is not found.
+
+```def
+def user_id as string(res.xml_attr("/user", "id"))
+```
+
+### xml_exists(path)
+
+Returns `true` when the path is present in the body, `false` (not an error) when it is absent.
+
+```def
+assert(res.xml_exists("/user/name"))
+assert(not res.xml_exists("/user/email"))
+```
+
+### Full example
+
+```def
+def user_mock as mock(GET, "https://example.com/users/1")
+  .header("Content-Type", "application/xml")
+  .body_from("user.xml")
+  .reply(200)
+
+def res as response(
+  request(GET)
+    .path("https://example.com/users/1")
+    .with_mocks(user_mock)
+    .do()
+)
+
+assert(res.ok())
+
+def name as string(res.xml("/user/name"))
+assert(name == "Marcelo")
+
+def user_id as string(res.xml_attr("/user", "id"))
+assert(res.xml_exists("/user/name"))
 ```

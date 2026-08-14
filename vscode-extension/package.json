@@ -1,0 +1,62 @@
+{
+  "name": "deflang",
+  "displayName": "DefLang",
+  "description": "Syntax highlighting and live diagnostics for DefLang (.def) HTTP workflow scripts",
+  "version": "0.1.0",
+  "publisher": "mfcastellani",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.91.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onLanguage:def"
+  ],
+  "scripts": {
+    "compile": "tsc -p ./",
+    "watch": "tsc -watch -p ./"
+  },
+  "dependencies": {
+    "vscode-languageclient": "^10.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20",
+    "@types/vscode": "^1.91.0",
+    "typescript": "^5.4.0"
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "def",
+        "aliases": [
+          "DefLang",
+          "def"
+        ],
+        "extensions": [
+          ".def"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "def",
+        "scopeName": "source.def",
+        "path": "./syntaxes/def.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "DefLang",
+      "properties": {
+        "def.serverPath": {
+          "type": "string",
+          "default": "def",
+          "description": "Path to the `def` executable used as the language server (spawned as `<path> lsp`). Defaults to `def` on PATH, matching `cargo install deflang`. Changing this setting requires reloading the window."
+        }
+      }
+    }
+  }
+}

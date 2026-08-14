@@ -1,0 +1,11 @@
+content-type: text/xml
+last-modified: Thu, 09 Jul 2026 11:43:02 GMT
+accept-ranges: bytes
+etag: "02721998fdd1:0"
+content-security-policy: frame-ancestors 'self' https://mycourses.w3schools.com https://pathfinder.w3schools.com;
+x-content-security-policy: frame-ancestors 'self' https://mycourses.w3schools.com https://pathfinder.w3schools.com;
+vary: Accept-Encoding
+cache-control: public, max-age=31536000
+expires: Tue, 03 Aug 2027 20:22:23 GMT
+date: Mon, 03 Aug 2026 20:22:23 GMT
+connection: keep-alive

@@ -184,23 +184,24 @@ pub(super) fn apply_request_method(
         "type" => {
             if args.len() != 1 {
                 return Err(DefError::Runtime(format!(
-                    "request.type expects 1 argument (JSON or TEXT), got {}",
+                    "request.type expects 1 argument (JSON, TEXT, or XML), got {}",
                     args.len()
                 )));
             }
 
             let Value::String(body_type) = &args[0] else {
                 return Err(DefError::Runtime(
-                    "request.type expects JSON or TEXT".to_string(),
+                    "request.type expects JSON, TEXT, or XML".to_string(),
                 ));
             };
 
             let content_type = match body_type.to_ascii_uppercase().as_str() {
                 "JSON" => "application/json",
                 "TEXT" => "text/plain",
+                "XML" => "application/xml",
                 other => {
                     return Err(DefError::Runtime(format!(
-                        "request.type expects JSON or TEXT, got '{other}'"
+                        "request.type expects JSON, TEXT, or XML, got '{other}'"
                     )))
                 }
             };
@@ -1008,6 +1009,101 @@ fn json_to_def_value(v: &serde_json::Value) -> Value {
     }
 }
 
+// ── XML path helpers ──────────────────────────────────────────────────────────
+
+struct XmlPathSegment {
+    tag: String,
+    index: Option<usize>,
+}
+
+fn parse_xml_path(path: &str) -> Result<Vec<XmlPathSegment>, String> {
+    if !path.starts_with('/') {
+        return Err(format!("invalid xml path '{path}'"));
+    }
+    let mut segments = Vec::new();
+    for part in path[1..].split('/') {
+        if part.is_empty() {
+            return Err(format!("invalid xml path '{path}'"));
+        }
+        let (tag, index) = match part.find('[') {
+            Some(bracket_pos) => {
+                if !part.ends_with(']') {
+                    return Err(format!("invalid xml path '{path}'"));
+                }
+                let tag = &part[..bracket_pos];
+                let digits = &part[bracket_pos + 1..part.len() - 1];
+                if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
+                    return Err(format!("invalid xml path '{path}'"));
+                }
+                let idx = digits
+                    .parse::<usize>()
+                    .map_err(|_| format!("invalid xml path '{path}'"))?;
+                (tag, Some(idx))
+            }
+            None => (part, None),
+        };
+        if tag.is_empty() || !tag.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
+            return Err(format!("invalid xml path '{path}'"));
+        }
+        segments.push(XmlPathSegment {
+            tag: tag.to_string(),
+            index,
+        });
+    }
+    Ok(segments)
+}
+
+fn navigate_xml_all<'a, 'input>(
+    doc: &'a roxmltree::Document<'input>,
+    segments: &[XmlPathSegment],
+) -> Vec<roxmltree::Node<'a, 'input>> {
+    if segments.is_empty() {
+        return Vec::new();
+    }
+
+    let root = doc.root_element();
+    let mut current: Vec<roxmltree::Node<'a, 'input>> =
+        if root.has_tag_name(segments[0].tag.as_str()) && matches!(segments[0].index, None | Some(0))
+        {
+            vec![root]
+        } else {
+            Vec::new()
+        };
+
+    for seg in &segments[1..] {
+        let mut next = Vec::new();
+        for node in &current {
+            let mut matching = node
+                .children()
+                .filter(|n| n.is_element() && n.has_tag_name(seg.tag.as_str()));
+            match seg.index {
+                Some(idx) => next.extend(matching.nth(idx)),
+                None => next.extend(matching),
+            }
+        }
+        current = next;
+    }
+
+    current
+}
+
+fn navigate_xml<'a, 'input>(
+    doc: &'a roxmltree::Document<'input>,
+    segments: &[XmlPathSegment],
+) -> Option<roxmltree::Node<'a, 'input>> {
+    navigate_xml_all(doc, segments).into_iter().next()
+}
+
+fn xml_node_text(node: roxmltree::Node) -> String {
+    node.descendants()
+        .filter(|n| n.is_text())
+        .filter_map(|n| n.text())
+        .collect::<Vec<_>>()
+        .join("")
+        .trim()
+        .to_string()
+}
+
 // ── response methods ──────────────────────────────────────────────────────────
 
 pub(super) fn call_response_method(
@@ -1251,6 +1347,88 @@ pub(super) fn call_response_method(
                 .map_err(|_| DefError::Runtime("response body is not valid JSON".to_string()))?;
             let segments = parse_json_path(path).map_err(DefError::Runtime)?;
             Ok(Value::Boolean(navigate_json(&root, &segments).is_some()))
+        }
+        "xml" => {
+            if args.len() != 1 {
+                return Err(DefError::Runtime(format!(
+                    "response.xml expects 1 argument, got {}",
+                    args.len()
+                )));
+            }
+            let Value::String(path) = &args[0] else {
+                return Err(DefError::Runtime(
+                    "response.xml expects a string path argument".to_string(),
+                ));
+            };
+            let doc = roxmltree::Document::parse(&response.body)
+                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let node = navigate_xml(&doc, &segments)
+                .ok_or_else(|| DefError::Runtime(format!("xml path '{path}' not found")))?;
+            Ok(Value::String(xml_node_text(node)))
+        }
+        "xml_all" => {
+            if args.len() != 1 {
+                return Err(DefError::Runtime(format!(
+                    "response.xml_all expects 1 argument, got {}",
+                    args.len()
+                )));
+            }
+            let Value::String(path) = &args[0] else {
+                return Err(DefError::Runtime(
+                    "response.xml_all expects a string path argument".to_string(),
+                ));
+            };
+            let doc = roxmltree::Document::parse(&response.body)
+                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let items = navigate_xml_all(&doc, &segments)
+                .into_iter()
+                .map(xml_node_text)
+                .map(Value::String)
+                .collect();
+            Ok(Value::Array(items))
+        }
+        "xml_attr" => {
+            if args.len() != 2 {
+                return Err(DefError::Runtime(format!(
+                    "response.xml_attr expects 2 arguments, got {}",
+                    args.len()
+                )));
+            }
+            let (Value::String(path), Value::String(attr_name)) = (&args[0], &args[1]) else {
+                return Err(DefError::Runtime(
+                    "response.xml_attr expects (path, attribute_name) as strings".to_string(),
+                ));
+            };
+            let doc = roxmltree::Document::parse(&response.body)
+                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let node = navigate_xml(&doc, &segments)
+                .ok_or_else(|| DefError::Runtime(format!("xml path '{path}' not found")))?;
+            let value = node.attribute(attr_name.as_str()).ok_or_else(|| {
+                DefError::Runtime(format!(
+                    "xml attribute '{attr_name}' not found at '{path}'"
+                ))
+            })?;
+            Ok(Value::String(value.to_string()))
+        }
+        "xml_exists" => {
+            if args.len() != 1 {
+                return Err(DefError::Runtime(format!(
+                    "response.xml_exists expects 1 argument, got {}",
+                    args.len()
+                )));
+            }
+            let Value::String(path) = &args[0] else {
+                return Err(DefError::Runtime(
+                    "response.xml_exists expects a string path argument".to_string(),
+                ));
+            };
+            let doc = roxmltree::Document::parse(&response.body)
+                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            Ok(Value::Boolean(navigate_xml(&doc, &segments).is_some()))
         }
         "body_matches" => {
             if args.len() != 1 {

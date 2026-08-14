@@ -12,4 +12,6 @@ pub(super) enum FileState {
     Read(ReaderState),
     Write(BufWriter<File>),
     Append(BufWriter<File>),
+    /// dry-run WRITE/APPEND: nothing touches disk
+    DryRunStub,
 }

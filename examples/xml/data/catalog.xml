@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog>
+  <title>DefLang Docs</title>
+  <feature id="1">Typed variables</feature>
+  <feature id="2">Fluent HTTP client</feature>
+  <feature id="3">Mocks and snapshots</feature>
+  <source>https://github.com/mfcastellani/def</source>
+</catalog>

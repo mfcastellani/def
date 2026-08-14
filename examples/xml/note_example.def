@@ -1,0 +1,42 @@
+// Real-world XML example against w3schools.com/xml/note.xml
+// A long-standing, stable, minimal XML document widely used for XML tutorials.
+//
+// Run with: def run examples/xml/note_example.def
+//
+// First run saves a snapshot under snapshots/ so subsequent runs
+// can also validate structural consistency with assert_snapshot().
+
+def res as response(
+  request(GET)
+    .path("https://www.w3schools.com/xml/note.xml")
+    .header(tuple("Accept", "application/xml"))
+    .snapshot()
+    .do()
+)
+
+assert(res.ok())
+assert(res.status() == 200)
+
+// xml — text content of specific elements
+def to      as string(res.xml("/note/to"))
+def from    as string(res.xml("/note/from"))
+def heading as string(res.xml("/note/heading"))
+def body    as string(res.xml("/note/body"))
+
+assert(to == "Tove")
+assert(from == "Jani")
+assert(heading == "Reminder")
+
+// xml_exists — presence check without erroring
+assert(res.xml_exists("/note/body"))
+assert(not res.xml_exists("/note/missing"))
+
+// assert snapshot structure is stable across runs
+res.assert_snapshot()
+
+print("status:  {{res.status()}} ({{res.duration()}}ms)")
+print("to:      {{to}}")
+print("from:    {{from}}")
+print("heading: {{heading}}")
+print("body:    {{body}}")
+print("all assertions passed")

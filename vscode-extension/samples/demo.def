@@ -1,0 +1,62 @@
+// Demo file for the DefLang syntax highlighter
+// Exercises comments, types, const, strings, control flow, mocks and requests.
+
+def base_url as const string("https://api.example.com")
+def retries  as const integer(3)
+def pi       as float(3.14159)
+def enabled  as boolean(true)
+
+def body as string("""
+  {
+    "name": "Marcelo",
+    "age": 48
+  }
+  """)
+
+def sum as function(a as integer, b as integer) (
+  a + b
+)
+
+def total as integer(sum(10, 12))
+assert(total == 22)
+
+def label as string(
+  match total (
+    22  => "matched",
+    0   => "zero",
+    _   => "other"
+  )
+)
+
+if total == 22 (
+  print("ok: {{label}}")
+) else (
+  print("unexpected")
+)
+
+def items as array(1, 2, 3, 4, 5)
+def running as integer(0)
+
+for item in items (
+  if item % 2 != 0 (
+    next()
+  )
+  running += item
+)
+
+def user_mock as mock(GET, "https://api.example.com/users/1")
+  .header("Content-Type", "application/json")
+  .body_from("data/user.json")
+  .reply(200)
+
+def res as response(
+  request(GET)
+    .path(concat(base_url, "/users/1"))
+    .with_mocks(user_mock)
+    .do()
+)
+
+res.expect(ok)
+res.expect(status == 200)
+assert(res.json("$.id") == 1)
+print("duration: {{res.duration()}}ms")

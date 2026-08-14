@@ -2,6 +2,8 @@
 
 The `file` type provides read, write, and append access to text files on disk.
 
+Under `def check` (dry-run), `READ` still reads the real file, but `WRITE`/`APPEND` are stubbed — no file is created or written, the same way HTTP calls are stubbed. See [CLI Reference](cli.md#check).
+
 ## Declaration
 
 ```def

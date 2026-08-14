@@ -977,40 +977,45 @@ impl Interpreter {
                 } else {
                     self.base_dir.join(path_str)
                 };
-                let state = match fv.mode {
-                    FileMode::Read => {
-                        let file = File::open(&full_path).map_err(|e| {
-                            DefError::Runtime(format!(
-                                "cannot open '{}' for reading: {e}",
-                                full_path.display()
-                            ))
-                        })?;
-                        FileState::Read(files::ReaderState {
-                            reader: BufReader::new(file),
-                            eof: false,
-                        })
-                    }
-                    FileMode::Write => {
-                        let file = File::create(&full_path).map_err(|e| {
-                            DefError::Runtime(format!(
-                                "cannot open '{}' for writing: {e}",
-                                full_path.display()
-                            ))
-                        })?;
-                        FileState::Write(BufWriter::new(file))
-                    }
-                    FileMode::Append => {
-                        let file = OpenOptions::new()
-                            .append(true)
-                            .create(true)
-                            .open(&full_path)
-                            .map_err(|e| {
+                let state = if self.dry_run && matches!(fv.mode, FileMode::Write | FileMode::Append)
+                {
+                    FileState::DryRunStub
+                } else {
+                    match fv.mode {
+                        FileMode::Read => {
+                            let file = File::open(&full_path).map_err(|e| {
                                 DefError::Runtime(format!(
-                                    "cannot open '{}' for appending: {e}",
+                                    "cannot open '{}' for reading: {e}",
                                     full_path.display()
                                 ))
                             })?;
-                        FileState::Append(BufWriter::new(file))
+                            FileState::Read(files::ReaderState {
+                                reader: BufReader::new(file),
+                                eof: false,
+                            })
+                        }
+                        FileMode::Write => {
+                            let file = File::create(&full_path).map_err(|e| {
+                                DefError::Runtime(format!(
+                                    "cannot open '{}' for writing: {e}",
+                                    full_path.display()
+                                ))
+                            })?;
+                            FileState::Write(BufWriter::new(file))
+                        }
+                        FileMode::Append => {
+                            let file = OpenOptions::new()
+                                .append(true)
+                                .create(true)
+                                .open(&full_path)
+                                .map_err(|e| {
+                                    DefError::Runtime(format!(
+                                        "cannot open '{}' for appending: {e}",
+                                        full_path.display()
+                                    ))
+                                })?;
+                            FileState::Append(BufWriter::new(file))
+                        }
                     }
                 };
                 self.file_states.insert(var_name.to_string(), state);
@@ -1117,6 +1122,7 @@ impl Interpreter {
                         })?;
                         Ok(Value::Nil)
                     }
+                    FileState::DryRunStub => Ok(Value::Nil),
                     _ => Err(DefError::Runtime(
                         "file.write is only available for files opened in WRITE or APPEND mode"
                             .to_string(),
@@ -1140,6 +1146,7 @@ impl Interpreter {
                         })?;
                         Ok(Value::Nil)
                     }
+                    FileState::DryRunStub => Ok(Value::Nil),
                     _ => Err(DefError::Runtime(
                         "file.flush is only available for files opened in WRITE or APPEND mode"
                             .to_string(),
@@ -1161,6 +1168,7 @@ impl Interpreter {
                             })?;
                         }
                         FileState::Read(_) => {}
+                        FileState::DryRunStub => {}
                     }
                 }
                 let mut fv = self.get_file_value(scopes, var_name)?;

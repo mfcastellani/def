@@ -1,8 +1,10 @@
 mod ast;
+mod checker;
 mod error;
 mod help;
 mod interpreter;
 mod lexer;
+mod lsp;
 mod parser;
 mod server;
 mod value;
@@ -63,6 +65,8 @@ enum Command {
         /// Topic to show details for (omit to list all topics)
         topic: Option<String>,
     },
+    /// Start the DefLang language server (speaks LSP over stdio)
+    Lsp,
 }
 
 fn main() {
@@ -109,6 +113,12 @@ fn main() {
             None => help::print_help(),
             Some(topic) => help::print_topic(&topic),
         },
+        Command::Lsp => {
+            if let Err(error) = lsp::run() {
+                eprintln!("lsp error: {error}");
+                process::exit(1);
+            }
+        }
     }
 }
 
@@ -145,17 +155,8 @@ fn check(path: &str, params: HashMap<String, String>) -> DefResult<()> {
     let source = fs::read_to_string(path)
         .map_err(|error| DefError::Runtime(format!("failed to read '{path}': {error}")))?;
 
-    let mut lexer = Lexer::new(&source);
-    let tokens = lexer.tokenize().map_err(|e| e.in_file(path))?;
-    let program = DefParser::new(tokens)
-        .parse_program()
-        .map_err(|e| e.in_file(path))?;
     let base_dir = Path::new(path).parent().unwrap_or(Path::new("."));
-    Interpreter::with_base_dir(base_dir)
-        .with_source_file(path)
-        .with_dry_run(true)
-        .with_params(params)
-        .interpret(&program)?;
+    checker::check_source(&source, base_dir, path, params)?;
 
     println!("{path}: syntax ok");
     Ok(())

@@ -5,6 +5,11 @@
   "version": "0.1.0",
   "publisher": "mfcastellani",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mfcastellani/def.git",
+    "directory": "vscode-extension"
+  },
   "engines": {
     "vscode": "^1.91.0"
   },
@@ -25,6 +30,7 @@
   "devDependencies": {
     "@types/node": "^20",
     "@types/vscode": "^1.91.0",
+    "@vscode/vsce": "^3.9.2",
     "typescript": "^5.4.0"
   },
   "contributes": {

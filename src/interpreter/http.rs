@@ -138,6 +138,8 @@ pub(super) fn apply_request_method(
                     Some("application/json")
                 } else if path.ends_with(".tdef") {
                     Some("text/plain")
+                } else if path.ends_with(".xdef") {
+                    Some("application/xml")
                 } else {
                     None
                 };
@@ -806,6 +808,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
                 duration_ms: mock.delay_ms as i64,
                 method: request.method.clone(),
                 url: path.clone(),
+                namespaces: Vec::new(),
             }));
         }
     }
@@ -852,6 +855,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
                 duration_ms,
                 method: request.method.clone(),
                 url: path.clone(),
+                namespaces: Vec::new(),
             }));
         }
         Err(ureq::Error::Transport(transport)) => {
@@ -886,6 +890,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
         duration_ms,
         method: request.method.clone(),
         url: path.clone(),
+        namespaces: Vec::new(),
     }))
 }
 
@@ -1011,12 +1016,26 @@ fn json_to_def_value(v: &serde_json::Value) -> Value {
 
 // ── XML path helpers ──────────────────────────────────────────────────────────
 
-struct XmlPathSegment {
+// A syntactically valid path segment, before namespace prefixes (if any) are
+// resolved against a response's registered namespaces. Kept separate from
+// `XmlPathSegment` so syntax errors ("invalid xml path") and semantic errors
+// ("unknown xml namespace prefix") stay distinguishable.
+struct RawXmlPathSegment {
+    prefix: Option<String>,
     tag: String,
     index: Option<usize>,
 }
 
-fn parse_xml_path(path: &str) -> Result<Vec<XmlPathSegment>, String> {
+struct XmlPathSegment {
+    // Resolved namespace URI for a `prefix:tag` segment. `None` means the segment
+    // had no prefix, which matches an element by local name only — regardless of
+    // that element's namespace — matching this crate's pre-namespace behavior.
+    namespace_uri: Option<String>,
+    tag: String,
+    index: Option<usize>,
+}
+
+fn parse_xml_path_syntax(path: &str) -> Result<Vec<RawXmlPathSegment>, String> {
     if !path.starts_with('/') {
         return Err(format!("invalid xml path '{path}'"));
     }
@@ -1025,12 +1044,12 @@ fn parse_xml_path(path: &str) -> Result<Vec<XmlPathSegment>, String> {
         if part.is_empty() {
             return Err(format!("invalid xml path '{path}'"));
         }
-        let (tag, index) = match part.find('[') {
+        let (name_part, index) = match part.find('[') {
             Some(bracket_pos) => {
                 if !part.ends_with(']') {
                     return Err(format!("invalid xml path '{path}'"));
                 }
-                let tag = &part[..bracket_pos];
+                let name_part = &part[..bracket_pos];
                 let digits = &part[bracket_pos + 1..part.len() - 1];
                 if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
                     return Err(format!("invalid xml path '{path}'"));
@@ -1038,19 +1057,71 @@ fn parse_xml_path(path: &str) -> Result<Vec<XmlPathSegment>, String> {
                 let idx = digits
                     .parse::<usize>()
                     .map_err(|_| format!("invalid xml path '{path}'"))?;
-                (tag, Some(idx))
+                (name_part, Some(idx))
             }
             None => (part, None),
         };
+
+        let (prefix, tag) = match name_part.find(':') {
+            Some(colon_pos) => {
+                let prefix = &name_part[..colon_pos];
+                let tag = &name_part[colon_pos + 1..];
+                if prefix.is_empty()
+                    || !prefix.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+                {
+                    return Err(format!("invalid xml path '{path}'"));
+                }
+                (Some(prefix.to_string()), tag)
+            }
+            None => (None, name_part),
+        };
+
         if tag.is_empty() || !tag.chars().all(|c| c.is_alphanumeric() || c == '_' || c == '-') {
             return Err(format!("invalid xml path '{path}'"));
         }
-        segments.push(XmlPathSegment {
+
+        segments.push(RawXmlPathSegment {
+            prefix,
             tag: tag.to_string(),
             index,
         });
     }
     Ok(segments)
+}
+
+// Parses `path` and resolves every `prefix:tag` segment against `namespaces`
+// (as registered via `xml_ns(prefix, uri)`). Unprefixed segments are left
+// namespace-agnostic, preserving pre-1.0 path behavior exactly.
+fn resolve_xml_path(path: &str, namespaces: &[(String, String)]) -> DefResult<Vec<XmlPathSegment>> {
+    let raw = parse_xml_path_syntax(path).map_err(DefError::Runtime)?;
+    raw.into_iter()
+        .map(|seg| {
+            let namespace_uri = match seg.prefix {
+                Some(prefix) => Some(
+                    namespaces
+                        .iter()
+                        .find(|(p, _)| *p == prefix)
+                        .map(|(_, uri)| uri.clone())
+                        .ok_or_else(|| {
+                            DefError::Runtime(format!("unknown xml namespace prefix '{prefix}'"))
+                        })?,
+                ),
+                None => None,
+            };
+            Ok(XmlPathSegment {
+                namespace_uri,
+                tag: seg.tag,
+                index: seg.index,
+            })
+        })
+        .collect()
+}
+
+fn xml_segment_matches(node: &roxmltree::Node, seg: &XmlPathSegment) -> bool {
+    match &seg.namespace_uri {
+        Some(uri) => node.has_tag_name((uri.as_str(), seg.tag.as_str())),
+        None => node.has_tag_name(seg.tag.as_str()),
+    }
 }
 
 fn navigate_xml_all<'a, 'input>(
@@ -1063,7 +1134,7 @@ fn navigate_xml_all<'a, 'input>(
 
     let root = doc.root_element();
     let mut current: Vec<roxmltree::Node<'a, 'input>> =
-        if root.has_tag_name(segments[0].tag.as_str()) && matches!(segments[0].index, None | Some(0))
+        if xml_segment_matches(&root, &segments[0]) && matches!(segments[0].index, None | Some(0))
         {
             vec![root]
         } else {
@@ -1075,7 +1146,7 @@ fn navigate_xml_all<'a, 'input>(
         for node in &current {
             let mut matching = node
                 .children()
-                .filter(|n| n.is_element() && n.has_tag_name(seg.tag.as_str()));
+                .filter(|n| n.is_element() && xml_segment_matches(n, seg));
             match seg.index {
                 Some(idx) => next.extend(matching.nth(idx)),
                 None => next.extend(matching),
@@ -1102,6 +1173,36 @@ fn xml_node_text(node: roxmltree::Node) -> String {
         .join("")
         .trim()
         .to_string()
+}
+
+/// Registers (or replaces) a namespace prefix on `response.namespaces` for
+/// `xml_ns(prefix, uri)`. Re-registering an already-used prefix replaces its
+/// URI — the same last-registration-wins rule `request.header` uses.
+pub(super) fn apply_response_xml_ns(response: &mut ResponseValue, args: Vec<Value>) -> DefResult<()> {
+    let (prefix, uri) = match args.as_slice() {
+        [Value::String(prefix), Value::String(uri)] => (prefix.clone(), uri.clone()),
+        _ => {
+            return Err(DefError::Runtime(
+                "response.xml_ns expects (prefix, uri) as strings".to_string(),
+            ))
+        }
+    };
+
+    let prefix = prefix.trim().to_string();
+    if prefix.is_empty() {
+        return Err(DefError::Runtime(
+            "xml namespace prefix cannot be empty".to_string(),
+        ));
+    }
+    if uri.is_empty() {
+        return Err(DefError::Runtime(
+            "xml namespace uri cannot be empty".to_string(),
+        ));
+    }
+
+    response.namespaces.retain(|(p, _)| *p != prefix);
+    response.namespaces.push((prefix, uri));
+    Ok(())
 }
 
 // ── response methods ──────────────────────────────────────────────────────────
@@ -1362,7 +1463,7 @@ pub(super) fn call_response_method(
             };
             let doc = roxmltree::Document::parse(&response.body)
                 .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
-            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let segments = resolve_xml_path(path, &response.namespaces)?;
             let node = navigate_xml(&doc, &segments)
                 .ok_or_else(|| DefError::Runtime(format!("xml path '{path}' not found")))?;
             Ok(Value::String(xml_node_text(node)))
@@ -1381,7 +1482,7 @@ pub(super) fn call_response_method(
             };
             let doc = roxmltree::Document::parse(&response.body)
                 .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
-            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let segments = resolve_xml_path(path, &response.namespaces)?;
             let items = navigate_xml_all(&doc, &segments)
                 .into_iter()
                 .map(xml_node_text)
@@ -1403,7 +1504,7 @@ pub(super) fn call_response_method(
             };
             let doc = roxmltree::Document::parse(&response.body)
                 .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
-            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let segments = resolve_xml_path(path, &response.namespaces)?;
             let node = navigate_xml(&doc, &segments)
                 .ok_or_else(|| DefError::Runtime(format!("xml path '{path}' not found")))?;
             let value = node.attribute(attr_name.as_str()).ok_or_else(|| {
@@ -1412,6 +1513,28 @@ pub(super) fn call_response_method(
                 ))
             })?;
             Ok(Value::String(value.to_string()))
+        }
+        "xml_attr_all" => {
+            if args.len() != 2 {
+                return Err(DefError::Runtime(format!(
+                    "response.xml_attr_all expects 2 arguments, got {}",
+                    args.len()
+                )));
+            }
+            let (Value::String(path), Value::String(attr_name)) = (&args[0], &args[1]) else {
+                return Err(DefError::Runtime(
+                    "response.xml_attr_all expects (path, attribute_name) as strings".to_string(),
+                ));
+            };
+            let doc = roxmltree::Document::parse(&response.body)
+                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+            let segments = resolve_xml_path(path, &response.namespaces)?;
+            let items = navigate_xml_all(&doc, &segments)
+                .into_iter()
+                .map(|node| node.attribute(attr_name.as_str()).unwrap_or("").to_string())
+                .map(Value::String)
+                .collect();
+            Ok(Value::Array(items))
         }
         "xml_exists" => {
             if args.len() != 1 {
@@ -1427,9 +1550,30 @@ pub(super) fn call_response_method(
             };
             let doc = roxmltree::Document::parse(&response.body)
                 .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
-            let segments = parse_xml_path(path).map_err(DefError::Runtime)?;
+            let segments = resolve_xml_path(path, &response.namespaces)?;
             Ok(Value::Boolean(navigate_xml(&doc, &segments).is_some()))
         }
+        "xml_count" => {
+            if args.len() != 1 {
+                return Err(DefError::Runtime(format!(
+                    "response.xml_count expects 1 argument, got {}",
+                    args.len()
+                )));
+            }
+            let Value::String(path) = &args[0] else {
+                return Err(DefError::Runtime(
+                    "response.xml_count expects a string path argument".to_string(),
+                ));
+            };
+            let doc = roxmltree::Document::parse(&response.body)
+                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+            let segments = resolve_xml_path(path, &response.namespaces)?;
+            Ok(Value::Integer(navigate_xml_all(&doc, &segments).len() as i64))
+        }
+        "xml_ns" => Err(DefError::Runtime(
+            "response.xml_ns must be called directly on a named response variable, e.g. res.xml_ns(\"prefix\", \"uri\")"
+                .to_string(),
+        )),
         "body_matches" => {
             if args.len() != 1 {
                 return Err(DefError::Runtime(format!(
@@ -1717,6 +1861,7 @@ fn load_response_snapshot(snapshots_dir: &Path, base_name: &str, method: &str, u
         duration_ms: 0,
         method: method.to_string(),
         url: url.to_string(),
+        namespaces: Vec::new(),
     })
 }
 

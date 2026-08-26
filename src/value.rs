@@ -83,6 +83,10 @@ pub struct ResponseValue {
     pub duration_ms: i64,
     pub method: String,
     pub url: String,
+    /// XML namespace prefixes registered via `xml_ns(prefix, uri)`, used to resolve
+    /// `prefix:tag` segments in `xml`/`xml_all`/`xml_attr`/`xml_attr_all`/`xml_exists`/
+    /// `xml_count` path arguments. Last registration for a given prefix wins.
+    pub namespaces: Vec<(String, String)>,
 }
 
 impl Value {

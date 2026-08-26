@@ -26,7 +26,7 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `.headers_from(path)`          | Load headers from a `.hdef` file                                       |
 | `.query_string(tuple(k, v))`   | Append a query parameter                                               |
 | `.query_string_from(path)`     | Load query params from a `.qdef` file                                  |
-| `.body_from(path)`             | Load body from a `.jdef` or `.tdef` file; infers `Content-Type` automatically |
+| `.body_from(path)`             | Load body from a `.jdef`, `.tdef`, or `.xdef` file; infers `Content-Type` automatically |
 | `.form_from(path)`             | Load form fields from a `.fdef` file; sets `Content-Type: application/x-www-form-urlencoded` |
 | `.type(JSON\|TEXT\|XML)`       | Override `Content-Type` header (`application/json`, `text/plain`, or `application/xml`) |
 | `.with_var(variable)`          | Register a variable for template substitution                          |
@@ -65,7 +65,10 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `xml(path)`             | `string`   | text content of the first element matching the XML path |
 | `xml_all(path)`         | `array`    | text content of all elements matching the XML path |
 | `xml_attr(path, attr)`  | `string`   | attribute value of the element matching the XML path |
+| `xml_attr_all(path, attr)` | `array` | attribute value of every element matching the XML path (`""` where absent) |
 | `xml_exists(path)`      | `boolean`  | true when the XML path exists in the body         |
+| `xml_count(path)`       | `integer`  | number of elements matching the XML path          |
+| `xml_ns(prefix, uri)`   | `nil`      | registers a namespace prefix for `prefix:tag` path segments; named-variable receiver only |
 | `expect(predicate)`     | `response` | assert a condition; returns self for chaining     |
 | `inspect()`             | `response` | print response details to stdout; returns self    |
 | `assert_snapshot()`     | `response` | assert the response structure matches the saved snapshot; returns self |
@@ -135,7 +138,7 @@ page: 1
 
 ## Request Body
 
-Load a body file with `body_from(path)`. The `Content-Type` header is inferred automatically from the file extension: `.jdef` → `application/json`, `.tdef` → `text/plain`. Use `.type(JSON|TEXT)` to override when needed.
+Load a body file with `body_from(path)`. The `Content-Type` header is inferred automatically from the file extension: `.jdef` → `application/json`, `.tdef` → `text/plain`, `.xdef` → `application/xml`. Use `.type(JSON|TEXT|XML)` to override when needed. If a `Content-Type` header is already set (via `.header(...)` before `.body_from(...)`), the inferred type does **not** override it.
 
 ```def
 def language as string("Def")
@@ -166,6 +169,17 @@ language: {{language}}
 purpose: HTTP testing
 ```
 
+`.xdef` — raw XML with `{{variable}}` placeholders, sent exactly as written (never reformatted or pretty-printed):
+
+```xdef
+<request>
+  <language>{{language}}</language>
+  <purpose>HTTP testing</purpose>
+</request>
+```
+
+See [XML Assertions](xml.md) for querying XML response bodies, including namespace support.
+
 ## Form Body
 
 `.form_from(path)` loads form fields from a `.fdef` file and sends them as `application/x-www-form-urlencoded`. All field values are URL-encoded automatically.
@@ -195,7 +209,7 @@ The resulting request body: `username=alice&password=secret123&remember_me=true`
 
 ## Template Variables
 
-`with_var(variable)` registers a variable for substitution across `.hdef`, `.qdef`, `.jdef`, and `.tdef` files. Accepts `string`, `integer`, `float`, and `boolean` — numeric and boolean values are converted to their string representation automatically. Call order does not matter; all registered variables are applied on every template.
+`with_var(variable)` registers a variable for substitution across `.hdef`, `.qdef`, `.jdef`, `.tdef`, and `.xdef` files. Accepts `string`, `integer`, `float`, and `boolean` — numeric and boolean values are converted to their string representation automatically. Call order does not matter; all registered variables are applied on every template.
 
 ```def
 def user_id as integer(1)
@@ -509,7 +523,7 @@ def repo as string(res.html_attr("a.source", "href"))
 
 ## XML Responses
 
-Four response methods support querying XML bodies using a slash-separated path syntax. See [XML Assertions](xml.md) for the full path syntax reference.
+Seven response methods support querying XML bodies using a slash-separated path syntax, including namespace-qualified paths for SOAP-style documents. See [XML Assertions](xml.md) for the full path syntax reference, namespace rules, and error table.
 
 ### xml(path)
 
@@ -541,6 +555,15 @@ Returns the attribute value of the element matching the path. Errors if the elem
 def user_id as string(res.xml_attr("/user", "id"))
 ```
 
+### xml_attr_all(path, attribute)
+
+Returns an array with the attribute value of **every** element matching the path — one entry per match, `""` where an element lacks the attribute:
+
+```def
+def ids as array()
+ids = res.xml_attr_all("/items/item", "id")
+```
+
 ### xml_exists(path)
 
 Returns `true` when the path is present in the body, `false` (not an error) when it is absent.
@@ -548,6 +571,23 @@ Returns `true` when the path is present in the body, `false` (not an error) when
 ```def
 assert(res.xml_exists("/user/name"))
 assert(not res.xml_exists("/user/email"))
+```
+
+### xml_count(path)
+
+Returns the number of elements matching the path, as an `integer`. `0` when nothing matches — not an error.
+
+```def
+assert(res.xml_count("/items/item") == 3)
+```
+
+### xml_ns(prefix, uri) — namespaces
+
+Registers a namespace prefix on a **named response variable**, so later `xml`/`xml_all`/`xml_attr`/`xml_attr_all`/`xml_exists`/`xml_count` calls on that same variable can use `prefix:tag` path segments. Must be called as its own statement directly on the variable (`res.xml_ns(...)`, not chained off another call); see [XML Assertions § Namespaces](xml.md#namespaces) for the full rules and a SOAP example.
+
+```def
+res.xml_ns("soap", "http://schemas.xmlsoap.org/soap/envelope/")
+assert(res.xml("/soap:Envelope/soap:Body") != "")
 ```
 
 ### Full example

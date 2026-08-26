@@ -21,6 +21,7 @@ fn response_headers_returns_array() {
         duration_ms: 0,
         method: String::new(),
         url: String::new(),
+        namespaces: Vec::new(),
     };
     let value = call_response_method(response, "headers", Vec::new(), Path::new(".")).unwrap();
     assert_eq!(
@@ -54,6 +55,7 @@ fn response_headers_rejects_arguments() {
         duration_ms: 0,
         method: String::new(),
         url: String::new(),
+        namespaces: Vec::new(),
     };
     let error =
         call_response_method(response, "headers", vec![Value::String("x".to_string())], Path::new("."))

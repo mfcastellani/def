@@ -64,7 +64,7 @@ cargo run -- run examples/types/integer.def
 - **Control flow** — `if`/`else`, `for`, `while do`, `match`, user-defined functions; `range(1..10)` for integer ranges
 - **Retry and backoff** — `retries(n)` with `fixed`, `linear`, or `exponential` backoff and per-attempt `timeout`
 - **Mocks** — intercept HTTP calls with pre-configured responses for testing and offline workflows; run `def server mocks.def` to expose mocks as a real local HTTP server
-- **File templates** — `.hdef` (headers), `.qdef` (query strings), `.jdef` (JSON body), `.tdef` (text body) with `{{variable}}` substitution
+- **File templates** — `.hdef` (headers), `.qdef` (query strings), `.jdef` (JSON body), `.tdef` (text body), `.xdef` (XML body) with `{{variable}}` substitution
 - **Imports** — split workflows into modules; share helpers across files
 - **Environment variables** — load defaults from `.edef` files, override with system env
 - **CLI parameters** — pass typed values at runtime with `--param KEY=VALUE`
@@ -72,7 +72,7 @@ cargo run -- run examples/types/integer.def
 - **JSON path** — extract and assert on response fields with `res.json("$.user.name")`
 - **Snapshot assertions** — save a response baseline with `.snapshot()` and validate structural consistency on every run with `res.assert_snapshot()`
 - **HTML support** — query HTML responses with CSS selectors (`res.html()`, `res.html_all()`, `res.html_attr()`), regex matching (`res.body_matches()`), and submit forms with `.form_from()` and `.fdef` files
-- **XML support** — query XML responses with a path syntax (`res.xml()`, `res.xml_all()`, `res.xml_attr()`, `res.xml_exists()`) and send XML request bodies with `.type(XML)`
+- **XML support** — query XML responses with a path syntax (`res.xml()`, `res.xml_all()`, `res.xml_attr()`, `res.xml_attr_all()`, `res.xml_exists()`, `res.xml_count()`), namespace-qualified paths for SOAP-style documents (`res.xml_ns()`), and send XML request bodies with `.type(XML)` or `.xdef` files
 - **Text files** — read, write, and append text files with `file(READ|WRITE|APPEND)`; line-by-line iteration with `eof()` and `read_line()`, or whole-file with `read_all()`
 
 ## Documentation
@@ -83,7 +83,7 @@ cargo run -- run examples/types/integer.def
 | [Requests](docs/requests.md) | HTTP client, builder API, response methods, headers, body, retry, expect, inspect |
 | [Mocks](docs/mocks.md) | Intercept requests with pre-configured responses |
 | [JSON Assertions](docs/json.md) | `json(path)` and `json_exists(path)` on response bodies |
-| [XML Assertions](docs/xml.md) | `xml(path)`, `xml_all(path)`, `xml_attr(path, attr)`, and `xml_exists(path)` on response bodies |
+| [XML Assertions](docs/xml.md) | `xml(path)`, `xml_all(path)`, `xml_attr(path, attr)`, `xml_attr_all(path, attr)`, `xml_exists(path)`, `xml_count(path)`, and namespaces with `xml_ns(prefix, uri)` on response bodies |
 | [Snapshots](docs/requests.md#snapshots) | Save response baselines and validate structural consistency with `assert_snapshot()` |
 | [Imports](docs/imports.md) | Multi-file workflows and module organization |
 | [Environment Variables](docs/envvars.md) | `.edef` files and `from_env_var` |
@@ -154,13 +154,13 @@ The `examples/` directory is organized by topic:
 examples/
 ├── assertions/        # assert(), json() assertions, and assert_snapshot() for structural validation
 ├── html/              # HTML scraping with CSS selectors, regex matching, and form submission
-├── xml/               # XML response querying with a path syntax, and .type(XML) request bodies
+├── xml/               # XML response querying with a path syntax, namespaces (SOAP), and .type(XML)/.xdef request bodies
 ├── brazilian_docs/    # CPF and CNPJ generators
 ├── language/          # control flow, loops, imports, functions
 ├── types/             # one file per type
 ├── headers/           # .hdef usage
 ├── query-string/      # .qdef usage
-├── body/              # .jdef and .tdef usage
+├── body/              # .jdef and .tdef usage (see xml/ for .xdef)
 ├── env/               # .edef usage
 ├── debugging/         # inspect() for request and response
 ├── mocks/             # mock HTTP responses for testing

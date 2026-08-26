@@ -40,6 +40,7 @@ local_examples=(
   "examples/text_files/write_file.def"
   "examples/text_files/append_file.def"
   "examples/xml/scraping.def"
+  "examples/xml/soap.def"
 )
 
 http_examples=(

@@ -13,7 +13,7 @@ use crate::ast::{
 use crate::error::{DefError, DefResult};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
-use crate::value::{FileMode, FileValue, MockValue, Value};
+use crate::value::{FileMode, FileValue, MockValue, ResponseValue, Value};
 
 mod collections;
 mod datetime;
@@ -30,7 +30,10 @@ use collections::{
 use files::FileState;
 use datetime::{call_datetime_method, is_datetime_setter};
 use functions::request_value_from_initializer;
-use http::{apply_request_method, call_response_method, new_request_value, RequestMethodResult};
+use http::{
+    apply_request_method, apply_response_xml_ns, call_response_method, new_request_value,
+    RequestMethodResult,
+};
 use mock::call_mock_method;
 use values::{
     apply_assignment_operator, call_float_method, call_integer_method, call_string_method,
@@ -799,6 +802,14 @@ impl Interpreter {
             if is_file_var {
                 return self.call_file_method_on_variable(scopes, object_name, name, values);
             }
+
+            let is_response_var = matches!(
+                get_scoped_variable(scopes, object_name).or_else(|| self.variables.get(object_name.as_str())),
+                Some(Value::Response(_))
+            );
+            if is_response_var && name == "xml_ns" {
+                return self.call_xml_ns_on_variable(scopes, object_name, values);
+            }
         }
 
         let object = self.evaluate_expression(object, scopes)?;
@@ -857,6 +868,7 @@ impl Interpreter {
                 duration_ms: 0,
                 method: String::new(),
                 url: String::new(),
+                namespaces: Vec::new(),
             }));
         }
 
@@ -1180,6 +1192,59 @@ impl Interpreter {
                 "undefined file method '{method}'"
             ))),
         }
+    }
+
+    fn get_response_value(&self, scopes: &ScopeStack, var_name: &str) -> DefResult<ResponseValue> {
+        for frame in scopes.iter().rev() {
+            if let Some(Value::Response(r)) = frame.vars.get(var_name) {
+                return Ok(r.clone());
+            }
+        }
+        if let Some(Value::Response(r)) = self.variables.get(var_name) {
+            return Ok(r.clone());
+        }
+        Err(DefError::Runtime(format!(
+            "undefined response variable '{var_name}'"
+        )))
+    }
+
+    fn set_response_value(
+        &mut self,
+        scopes: &mut ScopeStack,
+        var_name: &str,
+        response: ResponseValue,
+    ) -> DefResult<()> {
+        for frame in scopes.iter_mut().rev() {
+            if frame.vars.contains_key(var_name) {
+                frame
+                    .vars
+                    .insert(var_name.to_string(), Value::Response(response));
+                return Ok(());
+            }
+        }
+        if self.variables.contains_key(var_name) {
+            self.variables
+                .insert(var_name.to_string(), Value::Response(response));
+            return Ok(());
+        }
+        Err(DefError::Runtime(format!(
+            "undefined response variable '{var_name}'"
+        )))
+    }
+
+    // `xml_ns` mutates the response's namespace registry in place so later
+    // `res.xml(...)` calls on the same named variable can resolve `prefix:tag`
+    // path segments — unlike `xml`/`xml_exists`/etc., which only read.
+    fn call_xml_ns_on_variable(
+        &mut self,
+        scopes: &mut ScopeStack,
+        var_name: &str,
+        args: Vec<Value>,
+    ) -> DefResult<Value> {
+        let mut response = self.get_response_value(scopes, var_name)?;
+        apply_response_xml_ns(&mut response, args)?;
+        self.set_response_value(scopes, var_name, response)?;
+        Ok(Value::Nil)
     }
 
     fn call_datetime_setter_on_scoped_variable(

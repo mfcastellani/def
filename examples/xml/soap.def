@@ -1,0 +1,56 @@
+// SOAP-style XML example
+// Demonstrates: an XML request body loaded from an .xdef template, a namespaced
+// SOAP response, xml_ns() to register namespace prefixes, nested value extraction
+// through those prefixes, xml_attr(), xml_exists(), and xml_count().
+//
+// The mock response lives in data/soap_response.xml — see its "GetUserResponse"
+// element, which declares its namespace as a *default* xmlns (no literal prefix).
+// xml_ns() still resolves it correctly because matching is done by the element's
+// expanded name (namespace URI + local name), not by the prefix the source
+// document happened to use.
+
+def user_id as string("123")
+
+def get_user_mock as mock(POST, "https://deflang.dev/soap/users")
+  .header("Content-Type", "application/soap+xml")
+  .body_from("data/soap_response.xml")
+  .reply(200)
+
+def res as response(
+  request(POST)
+    .path("https://deflang.dev/soap/users")
+    .body_from("soap_request.xdef")
+    .with_var(user_id)
+    .type(XML)
+    .with_mocks(get_user_mock)
+    .do()
+)
+
+assert(res.ok())
+
+// register the namespaces used by the response body — reusable across every
+// xml/xml_all/xml_attr/xml_exists/xml_count call made on `res` afterwards
+res.xml_ns("soap", "http://schemas.xmlsoap.org/soap/envelope/")
+res.xml_ns("user", "https://api.example.com/users")
+
+// nested value extraction through registered prefixes
+def id    as string(res.xml("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Id"))
+def name  as string(res.xml("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Name"))
+def email as string(res.xml("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Email"))
+
+assert(id == "123")
+assert(name == "Marcelo")
+assert(email == "marcelo@example.com")
+
+// attribute access on a namespaced element
+def user_active as string(res.xml_attr("/soap:Envelope/soap:Body/user:GetUserResponse/user:User", "active"))
+assert(user_active == "true")
+
+// existence and count checks work the same way with namespaced paths
+assert(res.xml_exists("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Email"))
+assert(not res.xml_exists("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Missing"))
+assert(res.xml_count("/soap:Envelope/soap:Body/user:GetUserResponse/user:User") == 1)
+
+print("user:     {{id}} — {{name}} <{{email}}>")
+print("active:   {{user_active}}")
+print("all soap namespace assertions passed")

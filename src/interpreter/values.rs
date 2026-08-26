@@ -392,6 +392,7 @@ pub(super) fn default_value_for_type(type_annotation: &Type) -> Value {
             duration_ms: 0,
             method: String::new(),
             url: String::new(),
+            namespaces: Vec::new(),
         }),
     }
 }

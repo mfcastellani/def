@@ -1,0 +1,11 @@
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+  <soap:Body>
+    <GetUserResponse xmlns="https://api.example.com/users">
+      <User id="123" active="true">
+        <Id>123</Id>
+        <Name>Marcelo</Name>
+        <Email>marcelo@example.com</Email>
+      </User>
+    </GetUserResponse>
+  </soap:Body>
+</soap:Envelope>

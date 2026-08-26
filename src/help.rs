@@ -57,6 +57,7 @@ pub fn print_help() {
     text("  form           Submit HTML forms with .form_from() and .fdef files");
     text("  html           Query HTML responses with CSS selectors and regex");
     text("  json           JSON path assertions on response bodies");
+    text("  xml            XML path assertions, namespaces, and .xdef request bodies");
     text("  response       Inspect HTTP response status, headers, and body");
     text("  retry          Retry, backoff strategies, and per-attempt timeout");
     text("  server         Start a local HTTP mock server from a .def file");
@@ -69,6 +70,7 @@ pub fn print_help() {
     text("  qdef                         → query_string");
     text("  jdef, tdef, text             → body");
     text("  json_assertions, jsonpath    → json");
+    text("  xdef, xml_ns, namespaces     → xml");
     println!();
     text("Run 'def help <topic>' for details and examples.");
     text("Run 'def help about' for information about DefLang.");
@@ -91,6 +93,7 @@ pub fn print_topic(topic: &str) {
         "expect" => print_expect(),
         "inspect" => print_inspect(),
         "json" | "json_assertions" | "jsonpath" => print_json(),
+        "xml" | "xdef" | "xml_ns" | "namespaces" => print_xml(),
         "float" => print_float(),
         "params" | "from_cmd_param" | "cmdparam" => print_params(),
         "function" => print_function(),
@@ -286,9 +289,10 @@ fn print_assert() {
 fn print_body() {
     text("BODY  (aliases: jdef, tdef, json, text)");
     section("DESCRIPTION");
-    text("  Sends a request body loaded from a template file. Two formats are supported:");
-    text("  .jdef for JSON and .tdef for plain text. Both support {{variable}} placeholder");
-    text("  substitution via with_var(). The Content-Type header is set automatically.");
+    text("  Sends a request body loaded from a template file. Two formats are covered");
+    text("  here: .jdef for JSON and .tdef for plain text. Both support {{variable}}");
+    text("  placeholder substitution via with_var(). The Content-Type header is set");
+    text("  automatically. For XML bodies (.xdef) and namespaces, see 'def help xml'.");
     section(".JDEF FORMAT");
     text("  Raw JSON with {{variable}} placeholders. No comments.");
     println!();
@@ -1298,6 +1302,98 @@ fn print_json() {
     text("  def help response  Full list of response methods");
     text("  def help assert    Global assert() builtin");
     text("  def help mock      Intercept HTTP requests with pre-configured responses");
+}
+
+fn print_xml() {
+    text("XML  (aliases: xdef, xml_ns, namespaces)");
+    section("DESCRIPTION");
+    text("  response.xml(path) extracts the text content of an element from an XML");
+    text("  response body using a slash-separated path syntax. response.xml_exists(path)");
+    text("  returns true when the path exists, false otherwise — no error on missing");
+    text("  paths. response.xml_ns(prefix, uri) registers a namespace prefix so path");
+    text("  segments can use prefix:tag to match namespaced elements (SOAP and similar).");
+    section("PATH SYNTAX");
+    text("  /tag                Root element");
+    text("  /a/b                Child element");
+    text("  /a/b[n]             N-th sibling with that tag name (zero-based)");
+    text("  /ns:tag             Element qualified by a registered namespace prefix");
+    println!();
+    text("  Rules:");
+    text("  - Path must start with /");
+    text("  - Tag names and namespace prefixes: letters, digits, _ and -");
+    text("  - Indices: non-negative integers only");
+    text("  - Unprefixed segments match by local name only, regardless of namespace —");
+    text("    this is the pre-namespace behavior, preserved unconditionally");
+    text("  - No attribute predicates, wildcards, or XPath axes (//, .., etc.)");
+    section("RETURN TYPES");
+    text("  xml / xml_attr           →  string (trimmed text / attribute value)");
+    text("  xml_all / xml_attr_all   →  array of string");
+    text("  xml_exists               →  boolean");
+    text("  xml_count                →  integer");
+    text("  xml_ns                   →  nil (side-effecting builder call)");
+    section("NAMESPACES");
+    text("  xml_ns(prefix, uri) must be called directly on a named response variable,");
+    text("  as its own statement — it mutates that variable's namespace registry in");
+    text("  place, the same way request.header(...) mutates a named request. It is not");
+    text("  chainable off another call.");
+    println!();
+    text("  Matching is done by the element's expanded name (namespace URI + local");
+    text("  name), so a registered prefix resolves an element correctly even when the");
+    text("  source document used a different prefix or a default (unprefixed) xmlns=.");
+    println!();
+    text("  res.xml_ns(\"soap\", \"http://schemas.xmlsoap.org/soap/envelope/\")");
+    text("  res.xml_ns(\"user\", \"https://api.example.com/users\")");
+    text("  assert(res.xml(\"/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Id\") == \"123\")");
+    println!();
+    text("  Re-registering a prefix replaces its URI (last registration wins). An");
+    text("  unqualified path segment always matches by local name only.");
+    section("ERRORS");
+    text("  response body is not valid XML         Applies to every xml_* method,");
+    text("                                          including xml_exists and xml_count —");
+    text("                                          an empty/malformed body is a body-");
+    text("                                          level error, not a \"not found\" case");
+    text("  invalid xml path '...'                 Path does not follow the syntax rules");
+    text("  xml path '...' not found               Path exists check failed in xml()");
+    text("  unknown xml namespace prefix '...'     prefix:tag used without xml_ns() first");
+    text("  xml attribute '...' not found at '...' xml_attr() found the element but not");
+    text("                                          the attribute");
+    text("  xml_exists()/xml_count() return false/0 on a missing path — not an error");
+    section("SYNTAX");
+    text("  res.xml(\"path\")                 Text of first match (error if missing)");
+    text("  res.xml_all(\"path\")             Array of text for every match");
+    text("  res.xml_attr(\"path\", \"attr\")    Attribute of first match (error if missing)");
+    text("  res.xml_attr_all(\"path\", \"attr\")  Attribute of every match (\"\" where absent)");
+    text("  res.xml_exists(\"path\")          True when path exists");
+    text("  res.xml_count(\"path\")           Number of matches");
+    text("  res.xml_ns(\"prefix\", \"uri\")     Register a namespace prefix (named var only)");
+    section("EXAMPLE");
+    text("  def m as mock(GET, \"https://api.example.com/users/1\")");
+    text("    .header(\"Content-Type\", \"application/xml\")");
+    text("    .body_from(\"user.xml\")   // <user id=\"1\"><name>Marcelo</name></user>");
+    text("    .reply(200)");
+    println!();
+    text("  def res as response(");
+    text("    request(GET)");
+    text("      .path(\"https://api.example.com/users/1\")");
+    text("      .with_mocks(m)");
+    text("      .do()");
+    text("  )");
+    println!();
+    text("  assert(res.xml(\"/user/name\") == \"Marcelo\")");
+    text("  assert(res.xml_attr(\"/user\", \"id\") == \"1\")");
+    text("  assert(res.xml_exists(\"/user/name\"))");
+    text("  assert(not res.xml_exists(\"/user/email\"))");
+    println!();
+    text("  // Sending XML: .type(XML) sets Content-Type, or load a body from .xdef");
+    text("  request(POST)");
+    text("    .path(\"https://api.example.com/users\")");
+    text("    .body_from(\"user.xdef\")   // Content-Type inferred as application/xml");
+    text("    .with_var(name)");
+    text("    .do()");
+    section("SEE ALSO");
+    text("  def help response  Full list of response methods");
+    text("  def help body      .jdef/.tdef/.xdef request body templates");
+    text("  def help assert    Global assert() builtin");
 }
 
 fn print_expect() {

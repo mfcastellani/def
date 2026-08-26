@@ -10,6 +10,7 @@ fn html_response(body: &str) -> ResponseValue {
         duration_ms: 0,
         method: String::new(),
         url: String::new(),
+        namespaces: Vec::new(),
     }
 }
 

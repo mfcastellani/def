@@ -56,9 +56,8 @@ print("duration: {{create_res.duration()}}ms")
 print("size:     {{create_res.size()}} bytes")
 print("body:     {{create_res.body()}}")
 
-assert(create_res.status() == 201)
-assert(create_res.ok())
-assert(create_res.body_contains(jsonplaceholder.title))
+assert(create_res.status() == 201, "POST /posts should return 201, got {{create_res.describe_status()}}")
+assert(create_res.body_contains(jsonplaceholder.title), "created post should echo the title, body was: {{create_res.body()}}")
 
 print("verdict:  {{create_verdict(create_res.status())}}")
 
@@ -75,12 +74,9 @@ print("size:         {{get_res.size()}} bytes")
 print("content-type: {{get_res.content_type()}}")
 print("body:         {{get_res.body()}}")
 
-if get_res.ok() (
-  assert(get_res.body_contains("userId"))
-  print("verdict:      {{get_verdict(get_res.status())}}")
-) else (
-  print("verdict:      {{get_verdict(get_res.status())}}")
-)
+print("verdict:      {{get_verdict(get_res.status())}}")
+assert(get_res.ok(), "GET /posts/{{post_id}} failed: {{get_res.describe_status()}}")
+assert(get_res.body_contains("userId"), "post {{post_id}} has no userId field: {{get_res.body()}}")
 
 // ── list by user (GET /posts?userId=:id) ─────────────────────────────────────
 
@@ -95,8 +91,8 @@ print("duration:        {{list_res.duration()}}ms")
 print("size:            {{list_res.size()}} bytes")
 print("contains userId: {{list_res.body_contains(posts_key)}}")
 
-assert(list_res.ok())
-assert(list_res.body_contains(posts_key))
+assert(list_res.ok(), "GET /posts?userId={{user_id}} failed: {{list_res.describe_status()}}")
+assert(list_res.body_contains(posts_key), "listed posts have no {{posts_key}} field")
 
 print("verdict:         {{list_verdict(list_res.status())}}")
 
@@ -110,7 +106,7 @@ print("status:   {{delete_res.describe_status()}}")
 print("ok:       {{delete_res.ok()}}")
 print("duration: {{delete_res.duration()}}ms")
 
-assert(delete_res.ok())
+assert(delete_res.ok(), "DELETE /posts/{{post_id}} failed: {{delete_res.describe_status()}}")
 
 print("verdict:  {{delete_verdict(delete_res.status())}}")
 

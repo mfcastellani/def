@@ -131,6 +131,7 @@ pub fn json_response(body: &str) -> ResponseValue {
         method: String::new(),
         url: String::new(),
         namespaces: Vec::new(),
+        stub: false,
     }
 }
 
@@ -139,7 +140,9 @@ mod html;
 mod collections;
 mod control_flow;
 mod datetime;
+mod dry_run;
 mod expressions;
+mod interpolation;
 mod files;
 mod imports;
 mod json;

@@ -34,6 +34,12 @@ pub enum Token {
     Float(f64),
     String(String),
     Boolean(bool),
+    /// The `null` literal.
+    Null,
+    /// A string literal containing `{{expression}}` placeholders, split into
+    /// literal text and placeholder source. Parsed into
+    /// `Expression::Interpolated` by the parser.
+    Template(Vec<TemplatePart>),
     Plus,
     Minus,
     Star,
@@ -57,6 +63,84 @@ pub enum Token {
     Comma,
     Newline,
     Eof,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TemplatePart {
+    Literal(String),
+    /// Source text between `{{` and `}}`, trimmed.
+    Code(String),
+}
+
+/// Stand-in for an escaped `\{` while a string is being read, so it is never
+/// taken as the start of a `{{` placeholder. Restored to `{` afterwards.
+const ESCAPED_BRACE: char = '\u{E000}';
+
+/// Source-level spelling of a token, used in parser error messages
+/// ("found ')'" rather than the Rust-internal "found RightParen").
+impl std::fmt::Display for Token {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let text = match self {
+            Token::Def => "'def'",
+            Token::As => "'as'",
+            Token::Const => "'const'",
+            Token::Function => "'function'",
+            Token::Imported => "'imported'",
+            Token::EnvVars => "'envvars'",
+            Token::Match => "'match'",
+            Token::For => "'for'",
+            Token::In => "'in'",
+            Token::While => "'while'",
+            Token::Do => "'do'",
+            Token::DotDot => "'..'",
+            Token::If => "'if'",
+            Token::Else => "'else'",
+            Token::And => "'and'",
+            Token::Or => "'or'",
+            Token::Not => "'not'",
+            Token::TypeInteger => "'integer'",
+            Token::TypeFloat => "'float'",
+            Token::TypeString => "'string'",
+            Token::TypeBoolean => "'boolean'",
+            Token::TypeArray => "'array'",
+            Token::TypeTuple => "'tuple'",
+            Token::TypeDateTime => "'datetime'",
+            Token::TypeRequest => "'request'",
+            Token::TypeMock => "'mock'",
+            Token::TypeFile => "'file'",
+            Token::Identifier(name) => return write!(f, "identifier '{name}'"),
+            Token::Integer(value) => return write!(f, "integer {value}"),
+            Token::Float(value) => return write!(f, "float {value}"),
+            Token::String(value) => return write!(f, "string {value:?}"),
+            Token::Boolean(value) => return write!(f, "'{value}'"),
+            Token::Template(_) => "interpolated string",
+            Token::Null => "'null'",
+            Token::Plus => "'+'",
+            Token::Minus => "'-'",
+            Token::Star => "'*'",
+            Token::Slash => "'/'",
+            Token::Percent => "'%'",
+            Token::Equal => "'='",
+            Token::PlusEqual => "'+='",
+            Token::MinusEqual => "'-='",
+            Token::EqualEqual => "'=='",
+            Token::BangEqual => "'!='",
+            Token::Greater => "'>'",
+            Token::GreaterEqual => "'>='",
+            Token::Less => "'<'",
+            Token::LessEqual => "'<='",
+            Token::FatArrow => "'=>'",
+            Token::Dot => "'.'",
+            Token::LeftBracket => "'['",
+            Token::RightBracket => "']'",
+            Token::LeftParen => "'('",
+            Token::RightParen => "')'",
+            Token::Comma => "','",
+            Token::Newline => "end of line",
+            Token::Eof => "end of file",
+        };
+        f.write_str(text)
+    }
 }
 
 pub struct Lexer {
@@ -244,6 +328,11 @@ impl Lexer {
                     value.push('\n');
                     self.advance();
                 }
+                Some('\\') if self.peek_next() == Some('{') => {
+                    value.push(ESCAPED_BRACE);
+                    self.advance();
+                    self.advance();
+                }
                 Some(ch) => {
                     value.push(ch);
                     self.advance();
@@ -251,7 +340,7 @@ impl Lexer {
             }
         }
 
-        Ok(Token::String(process_multiline_string(value)))
+        string_token(process_multiline_string(value), start_line)
     }
 
     fn read_string(&mut self, start_line: usize) -> DefResult<Token> {
@@ -261,7 +350,7 @@ impl Lexer {
         while let Some(ch) = self.peek() {
             if ch == '"' {
                 self.advance();
-                return Ok(Token::String(value));
+                return string_token(value, start_line);
             }
             if ch == '\\' {
                 self.advance();
@@ -271,6 +360,7 @@ impl Lexer {
                     Some('r') => { value.push('\r'); self.advance(); }
                     Some('\\') => { value.push('\\'); self.advance(); }
                     Some('"') => { value.push('"'); self.advance(); }
+                    Some('{') => { value.push(ESCAPED_BRACE); self.advance(); }
                     Some(ch) => { value.push('\\'); value.push(ch); self.advance(); }
                     None => return Err(DefError::Lex(format!(
                         "unterminated string literal at line {start_line}"
@@ -357,6 +447,7 @@ impl Lexer {
             "file" => Token::TypeFile,
             "true" => Token::Boolean(true),
             "false" => Token::Boolean(false),
+            "null" => Token::Null,
             _ => Token::Identifier(text),
         }
     }
@@ -385,6 +476,44 @@ impl Lexer {
             self.advance();
         }
     }
+}
+
+/// Builds the token for a string literal whose escapes are already processed:
+/// a plain `Token::String`, or a `Token::Template` when it has `{{...}}`
+/// placeholders. `\{` (marked with `ESCAPED_BRACE`) is a literal `{`.
+fn string_token(value: String, line: usize) -> DefResult<Token> {
+    let restore = |text: &str| text.replace(ESCAPED_BRACE, "{");
+
+    if !value.contains("{{") {
+        return Ok(Token::String(restore(&value)));
+    }
+
+    let mut parts = Vec::new();
+    let mut remaining = value.as_str();
+    while let Some(open) = remaining.find("{{") {
+        if open > 0 {
+            parts.push(TemplatePart::Literal(restore(&remaining[..open])));
+        }
+        let after_open = &remaining[open + 2..];
+        let Some(close) = after_open.find("}}") else {
+            return Err(DefError::Lex(format!(
+                "unclosed '{{{{' in string literal at line {line} — \
+                 close it with '}}}}', or write \\{{{{ for a literal '{{{{'"
+            )));
+        };
+        let code = after_open[..close].trim();
+        if code.is_empty() {
+            return Err(DefError::Lex(format!(
+                "empty '{{{{}}}}' placeholder in string literal at line {line}"
+            )));
+        }
+        parts.push(TemplatePart::Code(restore(code)));
+        remaining = &after_open[close + 2..];
+    }
+    if !remaining.is_empty() {
+        parts.push(TemplatePart::Literal(restore(remaining)));
+    }
+    Ok(Token::Template(parts))
 }
 
 fn process_multiline_string(raw: String) -> String {

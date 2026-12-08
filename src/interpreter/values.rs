@@ -88,7 +88,24 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
                     args.len()
                 )));
             }
-            Ok(Value::String(f.to_string()))
+            Ok(Value::String(format_float(f)))
+        }
+        "to_integer" => {
+            if !args.is_empty() {
+                return Err(DefError::Runtime(format!(
+                    "float.to_integer expects 0 arguments, got {}",
+                    args.len()
+                )));
+            }
+            // Truncates toward zero (3.9 → 3, -3.9 → -3). `i64::MAX as f64`
+            // rounds up to 2^63, so the upper bound must be exclusive.
+            let truncated = f.trunc();
+            if !truncated.is_finite() || truncated < i64::MIN as f64 || truncated >= i64::MAX as f64 {
+                return Err(DefError::Runtime(format!(
+                    "float.to_integer: {f} does not fit in a 64-bit integer"
+                )));
+            }
+            Ok(Value::Integer(truncated as i64))
         }
         _ => Err(DefError::Runtime(format!(
             "undefined float method '{name}'"
@@ -120,31 +137,89 @@ pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefRe
     }
 }
 
+/// Floats always show a decimal part (`3.0`, not `3`), so they are never
+/// mistaken for integers in output and error messages.
+pub(super) fn format_float(value: f64) -> String {
+    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e16 {
+        format!("{value:.1}")
+    } else {
+        value.to_string()
+    }
+}
+
+/// How `print` and `{{...}}` interpolation show a value. Top-level strings are
+/// shown as-is; values nested in arrays and tuples use their literal form
+/// (`["a", 1, true]`), so the output reads like DefLang source.
 pub(super) fn printable_value(value: &Value) -> String {
     match value {
-        Value::Integer(value) => value.to_string(),
-        Value::Float(value) => value.to_string(),
         Value::String(value) => value.clone(),
-        Value::Boolean(value) => value.to_string(),
-        Value::Array(values) => format!("{values:?}"),
-        Value::Tuple { key, value } => format!("tuple({key:?}, {value:?})"),
-        Value::DateTime(value) => value.format("%c").to_string(),
-        Value::Request(request) => format!("{request:?}"),
-        Value::RequestHandle(request) => request.clone(),
         Value::Response(response) => response.body.clone(),
+        value => literal_value(value),
+    }
+}
+
+/// A value written the way it would appear in DefLang source: strings are
+/// quoted and escaped, collections show their elements recursively.
+pub(super) fn literal_value(value: &Value) -> String {
+    match value {
+        Value::Integer(value) => value.to_string(),
+        Value::Float(value) => format_float(*value),
+        Value::String(value) => format!("{value:?}"),
+        Value::Boolean(value) => value.to_string(),
+        Value::Array(values) => format!(
+            "[{}]",
+            values.iter().map(literal_value).collect::<Vec<_>>().join(", ")
+        ),
+        Value::Tuple { key, value } => format!("tuple({key:?}, {})", literal_value(value)),
+        Value::DateTime(value) => value.format("%c").to_string(),
+        Value::Request(request) => format!(
+            "request({} {})",
+            request.method,
+            request.path.as_deref().unwrap_or("<no path>")
+        ),
+        Value::RequestHandle(name) => format!("request '{name}'"),
+        Value::Response(response) => format!("response({})", response.status),
         Value::Mock(mock) => format!("mock({} {})", mock.method, mock.url),
         Value::File(fv) => format!(
-            "file({:?}, {})",
-            fv.mode,
+            "file({}, {})",
+            match fv.mode {
+                crate::value::FileMode::Read => "READ",
+                crate::value::FileMode::Write => "WRITE",
+                crate::value::FileMode::Append => "APPEND",
+            },
             fv.path.as_deref().unwrap_or("<no path>")
         ),
-        Value::Uninitialized(type_annotation) => format!("{type_annotation:?}"),
-        Value::Nil => "nil".to_string(),
+        Value::Uninitialized(type_annotation) => format!("<uninitialized {type_annotation}>"),
+        Value::Unknown(type_annotation) => format!("<unknown {type_annotation}>"),
+        Value::Null => "null".to_string(),
+    }
+}
+
+/// Error message for an identifier that is not defined, with a hint for
+/// `nil` (DefLang spells it `null`).
+pub(crate) fn undefined_identifier_message(name: &str) -> String {
+    if name == "nil" {
+        "undefined identifier 'nil' — DefLang uses null".to_string()
+    } else {
+        format!("undefined identifier '{name}'")
+    }
+}
+
+/// A value with its type, for error messages: `integer 5`, `string "x"`.
+pub(super) fn describe_value(value: &Value) -> String {
+    match value.value_type() {
+        Some(type_name) if !matches!(value, Value::Uninitialized(_) | Value::Unknown(_)) => {
+            format!("{type_name} {}", literal_value(value))
+        }
+        _ => literal_value(value),
     }
 }
 
 pub(super) fn coerce_value_to_type(expected: &Type, value: Value) -> DefResult<Value> {
     match (expected, value) {
+        (Type::String, Value::Response(response)) if response.stub => {
+            Err(DefError::DryRunUnknown("response body".to_string()))
+        }
         (Type::String, Value::Response(response)) => Ok(Value::String(response.body)),
         (Type::Response, value @ Value::Response(_)) => Ok(value),
         (Type::Array, Value::Array(values)) => Ok(Value::Array(values)),
@@ -153,8 +228,13 @@ pub(super) fn coerce_value_to_type(expected: &Type, value: Value) -> DefResult<V
         (Type::Mock, value @ Value::Mock(_)) => Ok(value),
         (Type::File, value @ Value::File(_)) => Ok(value),
         (expected, value) if value.value_type().as_ref() == Some(expected) => Ok(value),
+        (expected, Value::Null) => Err(DefError::Runtime(format!(
+            "expected value of type {expected}, got null — typed variables can't hold null; \
+             compare with `== null` first"
+        ))),
         (expected, value) => Err(DefError::Runtime(format!(
-            "expected value of type {expected:?}, got {value:?}"
+            "expected value of type {expected}, got {}",
+            describe_value(&value)
         ))),
     }
 }
@@ -166,9 +246,15 @@ pub(super) fn coerce_assignment(name: &str, current: &Value, value: Value) -> De
         )));
     };
 
+    let got = describe_value(&value);
+    let null_hint = if matches!(value, Value::Null) {
+        " — typed variables can't hold null; compare with `== null` first"
+    } else {
+        ""
+    };
     coerce_value_to_type(&expected, value).map_err(|error| match error {
         DefError::Runtime(_) => DefError::Runtime(format!(
-            "invalid assignment: variable '{name}' expects {expected:?}"
+            "invalid assignment: variable '{name}' expects {expected}, got {got}{null_hint}"
         )),
         error => error,
     })
@@ -205,9 +291,27 @@ fn evaluate_compound_assignment(
     value: Value,
     label: &str,
 ) -> DefResult<Value> {
-    evaluate_numeric_binary(current, operator, value).map_err(|_| {
+    evaluate_numeric_binary(current, operator, value).map_err(|error| match error {
+        // Keep arithmetic failures (overflow) as they are; only a type mismatch
+        // gets the compound-assignment specific message.
+        DefError::Runtime(message) if message.starts_with("arithmetic operators") => {
+            DefError::Runtime(format!(
+                "invalid compound assignment: variable '{name}' does not support '{label}' with this value"
+            ))
+        }
+        error => error,
+    })
+}
+
+/// Integer arithmetic is checked: a result outside the 64-bit range is a
+/// runtime error instead of a panic (debug builds) or a silent wrap (release).
+fn checked_integer(result: Option<i64>, left: i64, op: &str, right: i64) -> DefResult<Value> {
+    result.map(Value::Integer).ok_or_else(|| {
         DefError::Runtime(format!(
-            "invalid compound assignment: variable '{name}' does not support '{label}' with this value"
+            "integer overflow: {left} {op} {right} does not fit in a 64-bit integer \
+             (range {} to {})",
+            i64::MIN,
+            i64::MAX
         ))
     })
 }
@@ -217,14 +321,38 @@ pub(super) fn evaluate_numeric_binary(
     operator: BinaryOperator,
     right: Value,
 ) -> DefResult<Value> {
+    // `/` and `%` by zero are errors for both integers and floats, instead of
+    // producing `inf`/`NaN` (floats) or panicking (integer `%`).
+    if matches!(operator, BinaryOperator::Divide | BinaryOperator::Modulo)
+        && matches!(right, Value::Integer(0)) | matches!(right, Value::Float(f) if f == 0.0)
+        && matches!(left, Value::Integer(_) | Value::Float(_))
+    {
+        let (kind, symbol) = if operator == BinaryOperator::Divide {
+            ("division", "/")
+        } else {
+            ("modulo", "%")
+        };
+        return Err(DefError::Runtime(format!(
+            "{kind} by zero: {} {symbol} {}",
+            literal_value(&left),
+            literal_value(&right)
+        )));
+    }
+
     match (left, right) {
         (Value::Integer(left), Value::Integer(right)) => {
             let value = match operator {
-                BinaryOperator::Add => Value::Integer(left + right),
-                BinaryOperator::Subtract => Value::Integer(left - right),
-                BinaryOperator::Multiply => Value::Integer(left * right),
+                BinaryOperator::Add => checked_integer(left.checked_add(right), left, "+", right)?,
+                BinaryOperator::Subtract => {
+                    checked_integer(left.checked_sub(right), left, "-", right)?
+                }
+                BinaryOperator::Multiply => {
+                    checked_integer(left.checked_mul(right), left, "*", right)?
+                }
                 BinaryOperator::Divide => Value::Float(left as f64 / right as f64),
-                BinaryOperator::Modulo => Value::Integer(left % right),
+                BinaryOperator::Modulo => {
+                    checked_integer(left.checked_rem(right), left, "%", right)?
+                }
                 BinaryOperator::Equal => unreachable!("equality is not a numeric operation"),
                 BinaryOperator::NotEqual => unreachable!("inequality is not a numeric operation"),
                 BinaryOperator::Greater
@@ -258,12 +386,41 @@ pub(super) fn evaluate_numeric_binary(
     }
 }
 
+/// `==` / `!=` semantics. Numbers compare by value across `integer` and
+/// `float` (`1 == 1.0`), also inside arrays and tuples; everything else must
+/// have the same type and contents.
+pub(super) fn values_equal(left: &Value, right: &Value) -> bool {
+    match (left, right) {
+        (Value::Integer(i), Value::Float(f)) | (Value::Float(f), Value::Integer(i)) => {
+            integer_equals_float(*i, *f)
+        }
+        (Value::Array(left), Value::Array(right)) => {
+            left.len() == right.len() && left.iter().zip(right).all(|(l, r)| values_equal(l, r))
+        }
+        (
+            Value::Tuple { key: left_key, value: left_value },
+            Value::Tuple { key: right_key, value: right_value },
+        ) => left_key == right_key && values_equal(left_value, right_value),
+        (left, right) => left == right,
+    }
+}
+
+/// Exact comparison: converting the integer to f64 could round large values,
+/// so convert the float instead, and only when it is a whole number in range.
+fn integer_equals_float(i: i64, f: f64) -> bool {
+    f.fract() == 0.0 && f >= i64::MIN as f64 && f < i64::MAX as f64 && f as i64 == i
+}
+
 pub(super) fn pattern_matches(pattern: &MatchPattern, value: &Value) -> bool {
     match (pattern, value) {
         (MatchPattern::Integer(pattern), Value::Integer(value)) => pattern == value,
         (MatchPattern::Float(pattern), Value::Float(value)) => pattern == value,
+        (MatchPattern::Integer(i), Value::Float(f)) | (MatchPattern::Float(f), Value::Integer(i)) => {
+            integer_equals_float(*i, *f)
+        }
         (MatchPattern::String(pattern), Value::String(value)) => pattern == value,
         (MatchPattern::Boolean(pattern), Value::Boolean(value)) => pattern == value,
+        (MatchPattern::Null, Value::Null) => true,
         (MatchPattern::Wildcard, _) => true,
         _ => false,
     }
@@ -375,7 +532,7 @@ pub(super) fn default_value_for_type(type_annotation: &Type) -> Value {
         Type::Array => Value::Array(Vec::new()),
         Type::Tuple => Value::Tuple {
             key: String::new(),
-            value: Box::new(Value::Nil),
+            value: Box::new(Value::Null),
         },
         Type::DateTime => Value::DateTime(Local::now()),
         Type::Request => Value::Uninitialized(Type::Request),
@@ -393,6 +550,7 @@ pub(super) fn default_value_for_type(type_annotation: &Type) -> Value {
             method: String::new(),
             url: String::new(),
             namespaces: Vec::new(),
+            stub: false,
         }),
     }
 }

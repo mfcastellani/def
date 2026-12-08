@@ -2,7 +2,7 @@
 
 The `file` type provides read, write, and append access to text files on disk.
 
-Under `def check` (dry-run), `READ` still reads the real file, but `WRITE`/`APPEND` are stubbed — no file is created or written, the same way HTTP calls are stubbed. See [CLI Reference](cli.md#check).
+Under `def check` (dry-run), `READ` still reads the real file, but `WRITE`/`APPEND` are stubbed — no file is created or written, the same way live HTTP calls are not made. See [CLI Reference](cli.md#check).
 
 ## Declaration
 
@@ -129,6 +129,9 @@ String literals support the following escape sequences, which is particularly us
 | `\r`     | Carriage return  |
 | `\\`     | Backslash        |
 | `\"`     | Double quote     |
+| `\{`     | Literal `{` (`\{{` keeps `{{` from starting a placeholder) |
+
+String literals also support `{{expression}}` interpolation, handy for building lines: `f.write("{{name}}: {{score}}\n")`. See [Interpolation](language.md#interpolation).
 
 Alternatively, use triple-quoted multiline strings for content that spans multiple lines:
 

@@ -167,19 +167,24 @@ fn request_query_string_rejects_wrong_argument_count() {
         ".",
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("request.query_string expects 1 tuple argument"))
+        matches!(&error, DefError::Runtime(message) if message.contains("request.query_string expects tuple(\"name\", value) or (\"name\", value)")),
+        "{error:?}"
     );
 }
 
 #[test]
-fn request_query_string_rejects_non_string_value() {
-    let error = interpret_error(
-        "def r as request(GET)\nr.query_string(tuple(\"page\", 1))",
+fn request_query_string_accepts_two_argument_form_and_numeric_values() {
+    let interpreter = interpreter_after(
+        "def r as request(GET)\n\
+         r.query_string(\"search\", \"def\")\n\
+         r.query_string(tuple(\"page\", 1))\n\
+         r.query_string(\"active\", true)",
         ".",
     );
-    assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("tuple value must be a string"))
-    );
+    let query = request_query_strings(&interpreter, "r");
+    assert_eq!(query_string_value(&query, "search"), Some("def".to_string()));
+    assert_eq!(query_string_value(&query, "page"), Some("1".to_string()));
+    assert_eq!(query_string_value(&query, "active"), Some("true".to_string()));
 }
 
 #[test]

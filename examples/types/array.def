@@ -32,23 +32,17 @@ if names.is_empty() (
   print("array is not empty")
 )
 
-print(empty_items.len())
-print(names.len())
-print(first)
-print(second)
-print(length_label)
-
 for name in names (
   print(name)
 )
 
-assert(empty_items.is_empty() == true)
-assert(names.len() == 3)
-assert(count_items(names) == 3)
-assert(first == "Marcelo")
-assert(second == "Nicolas")
-assert(names[2] == "Felicia")
-assert(length_label == "three")
+assert(empty_items.is_empty(), "array should default to empty, got {{empty_items}}")
+assert(names.len() == 3, "names should have 3 items after push, got {{names}}")
+assert(count_items(names) == 3, "count_items(names) should be 3, got {{count_items(names)}}")
+assert(first == "Marcelo", "names[0] should be Marcelo, got {{first}}")
+assert(second == "Nicolas", "names.get(1) should be Nicolas, got {{second}}")
+assert(names[2] == "Felicia", "push should append Felicia, got {{names}}")
+assert(length_label == "three", "match on len 3 should give \"three\", got \"{{length_label}}\"")
 
 // Const — immutable array binding; indexing and iteration still work
 def allowed as const array("GET", "POST", "DELETE")

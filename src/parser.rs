@@ -1,10 +1,11 @@
 use crate::ast::{
     Assignment, AssignmentOperator, AssignmentTarget, BinaryOperator, EnvVarsLoad, Expression,
-    ForLoop, FunctionDefinition, IfStatement, ImportDefinition, MatchArm, MatchPattern, Parameter,
+    ForLoop, FunctionDefinition, IfStatement, ImportDefinition, InterpolatedPart, MatchArm,
+    MatchPattern, Parameter,
     Program, Statement, Stmt, Type, UnaryOperator, VariableDefinition, WhileLoop,
 };
 use crate::error::{DefError, DefResult};
-use crate::lexer::Token;
+use crate::lexer::{Lexer, TemplatePart, Token};
 
 pub struct Parser {
     tokens: Vec<(Token, usize)>,
@@ -12,6 +13,16 @@ pub struct Parser {
     current_line: usize,
     parsing_match_value: bool,
     parsing_block_header: bool,
+}
+
+/// Removes an " at line N" reference from an error message.
+fn strip_line_reference(message: &str) -> String {
+    let Some(start) = message.find(" at line ") else {
+        return message.to_string();
+    };
+    let rest = &message[start + " at line ".len()..];
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    format!("{}{}", &message[..start], &rest[digits..])
 }
 
 impl Parser {
@@ -86,7 +97,7 @@ impl Parser {
             Token::PlusEqual => Ok(AssignmentOperator::AddAssign),
             Token::MinusEqual => Ok(AssignmentOperator::SubtractAssign),
             token => Err(DefError::Parse(format!(
-                "expected assignment operator at line {}, found {token:?}",
+                "expected assignment operator at line {}, found {token}",
                 self.current_line
             ))),
         }
@@ -176,7 +187,7 @@ impl Parser {
                 let mode = match self.advance() {
                     Token::Identifier(m) => m.to_uppercase(),
                     token => return Err(DefError::Parse(format!(
-                        "expected file mode (READ, WRITE, or APPEND) at line {}, found {token:?}",
+                        "expected file mode (READ, WRITE, or APPEND) at line {}, found {token}",
                         self.current_line
                     ))),
                 };
@@ -190,7 +201,7 @@ impl Parser {
                     Token::Identifier(m) => m.to_ascii_uppercase(),
                     Token::String(m) => m.to_ascii_uppercase(),
                     token => return Err(DefError::Parse(format!(
-                        "expected HTTP method in mock(...) at line {}, found {token:?}",
+                        "expected HTTP method in mock(...) at line {}, found {token}",
                         self.current_line
                     ))),
                 };
@@ -274,7 +285,7 @@ impl Parser {
             Token::String(path) => path,
             token => {
                 return Err(DefError::Parse(format!(
-                    "expected import path string at line {}, found {token:?}",
+                    "expected import path string at line {}, found {token}",
                     self.current_line
                 )));
             }
@@ -290,7 +301,7 @@ impl Parser {
             Token::String(path) => path,
             token => {
                 return Err(DefError::Parse(format!(
-                    "expected env file path string at line {}, found {token:?}",
+                    "expected env file path string at line {}, found {token}",
                     self.current_line
                 )));
             }
@@ -369,7 +380,7 @@ impl Parser {
             Token::TypeFile => Ok(Type::File),
             Token::Identifier(name) if name == "response" => Ok(Type::Response),
             token => Err(DefError::Parse(format!(
-                "expected type at line {}, found {token:?}",
+                "expected type at line {}, found {token}",
                 self.current_line
             ))),
         }
@@ -536,12 +547,53 @@ impl Parser {
         self.parse_primary()
     }
 
+    /// Parses each `{{...}}` placeholder of a string literal as a standalone
+    /// expression, so syntax errors in placeholders are reported at parse time
+    /// (and by `def check` / the editor) rather than when the string is used.
+    fn parse_interpolated(&mut self, parts: Vec<TemplatePart>) -> DefResult<Expression> {
+        let line = self.current_line;
+        let mut result = Vec::with_capacity(parts.len());
+        for part in parts {
+            match part {
+                TemplatePart::Literal(text) => result.push(InterpolatedPart::Literal(text)),
+                TemplatePart::Code(code) => {
+                    let invalid = |error: DefError| {
+                        let detail = match error {
+                            DefError::Lex(m) | DefError::Parse(m) | DefError::Runtime(m) => m,
+                            other => other.to_string(),
+                        };
+                        // Placeholder source is lexed on its own, so its line
+                        // numbers are relative to the placeholder; drop them.
+                        let detail = strip_line_reference(&detail);
+                        DefError::Parse(format!(
+                            "invalid expression '{{{{{code}}}}}' in string at line {line}: {detail}"
+                        ))
+                    };
+                    let tokens = Lexer::new(&code).tokenize().map_err(invalid)?;
+                    let mut parser = Parser::new(tokens);
+                    let expression = parser.parse_expression().map_err(invalid)?;
+                    parser.skip_newlines();
+                    if !parser.check(&Token::Eof) {
+                        return Err(invalid(DefError::Parse(format!(
+                            "unexpected {} after expression",
+                            parser.peek()
+                        ))));
+                    }
+                    result.push(InterpolatedPart::Expression(expression));
+                }
+            }
+        }
+        Ok(Expression::Interpolated(result))
+    }
+
     fn parse_primary(&mut self) -> DefResult<Expression> {
         let expression = match self.advance() {
             Token::Integer(value) => Expression::Integer(value),
             Token::Float(value) => Expression::Float(value),
             Token::String(value) => Expression::String(value),
+            Token::Template(parts) => self.parse_interpolated(parts)?,
             Token::Boolean(value) => Expression::Boolean(value),
+            Token::Null => Expression::Null,
             Token::Match => return self.parse_match_expression(),
             Token::TypeArray => {
                 self.consume(&Token::LeftParen, "expected '(' after 'array'")?;
@@ -558,7 +610,7 @@ impl Parser {
                     Token::String(method) => method,
                     token => {
                         return Err(DefError::Parse(format!(
-                            "request expression expects an HTTP method at line {}, found {token:?}",
+                            "request expression expects an HTTP method at line {}, found {token}",
                             self.current_line
                         )));
                     }
@@ -572,7 +624,7 @@ impl Parser {
                     Token::Identifier(m) => m.to_uppercase(),
                     token => {
                         return Err(DefError::Parse(format!(
-                            "file expression expects a mode (READ, WRITE, or APPEND) at line {}, found {token:?}",
+                            "file expression expects a mode (READ, WRITE, or APPEND) at line {}, found {token}",
                             self.current_line
                         )));
                     }
@@ -587,7 +639,7 @@ impl Parser {
                     Token::Identifier(m) => m.to_ascii_uppercase(),
                     Token::String(m) => m.to_ascii_uppercase(),
                     token => return Err(DefError::Parse(format!(
-                        "expected HTTP method in mock(...) at line {}, found {token:?}",
+                        "expected HTTP method in mock(...) at line {}, found {token}",
                         self.current_line
                     ))),
                 };
@@ -618,7 +670,7 @@ impl Parser {
             }
             token => {
                 return Err(DefError::Parse(format!(
-                    "expected expression at line {}, found {token:?}",
+                    "expected expression at line {}, found {token}",
                     self.current_line
                 )));
             }
@@ -768,6 +820,7 @@ impl Parser {
                 | Some(Token::Float(_))
                 | Some(Token::String(_))
                 | Some(Token::Boolean(_))
+                | Some(Token::Null)
                 | Some(Token::Identifier(_))
         ) {
             return false;
@@ -813,9 +866,10 @@ impl Parser {
             Token::Float(value) => Ok(MatchPattern::Float(value)),
             Token::String(value) => Ok(MatchPattern::String(value)),
             Token::Boolean(value) => Ok(MatchPattern::Boolean(value)),
+            Token::Null => Ok(MatchPattern::Null),
             Token::Identifier(name) if name == "_" => Ok(MatchPattern::Wildcard),
             token => Err(DefError::Parse(format!(
-                "expected match pattern at line {}, found {token:?}",
+                "expected match pattern at line {}, found {token}",
                 self.current_line
             ))),
         }
@@ -830,7 +884,7 @@ impl Parser {
             Ok(())
         } else {
             Err(DefError::Parse(format!(
-                "{message} at line {}, found {:?}",
+                "{message} at line {}, found {}",
                 self.peek_line(),
                 self.peek()
             )))
@@ -841,7 +895,7 @@ impl Parser {
         match self.advance() {
             Token::Identifier(name) => Ok(name),
             token => Err(DefError::Parse(format!(
-                "{message} at line {}, found {token:?}",
+                "{message} at line {}, found {token}",
                 self.current_line
             ))),
         }
@@ -853,7 +907,7 @@ impl Parser {
             Token::Identifier(name) => Ok(name),
             Token::Do => Ok("do".to_string()),
             token => Err(DefError::Parse(format!(
-                "expected member name after '.' at line {}, found {token:?}",
+                "expected member name after '.' at line {}, found {token}",
                 self.current_line
             ))),
         }

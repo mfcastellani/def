@@ -30,8 +30,8 @@ print("DEF_EXAMPLE_HOST:    {{host}}")
 print("DEF_EXAMPLE_TIMEOUT: {{timeout}}ms")
 print("DEF_EXAMPLE_ENV:     {{app_env}}")
 
-assert(host    == "https://httpbingo.org")
-assert(timeout == "5000")
+assert(host    == "https://httpbingo.org", "DEF_EXAMPLE_HOST was {{host}} — is it overridden in your environment?")
+assert(timeout == "5000", "DEF_EXAMPLE_TIMEOUT was {{timeout}} — is it overridden in your environment?")
 
 // Read a variable that lives only in the system environment — no .edef entry needed
 def home as string().from_env_var("HOME")
@@ -40,7 +40,7 @@ print("")
 print("=== From system environment ===")
 print("HOME: {{home}}")
 
-assert(home != "")
+assert(home != "", "HOME is set but empty")
 
 print("")
 print("All env vars loaded and verified.")

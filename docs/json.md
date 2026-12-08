@@ -30,8 +30,25 @@ Field names accept letters, digits, `_`, and `-`. Array indices must be non-nega
 | integer      | `integer`               |
 | float        | `float`                 |
 | boolean      | `boolean`               |
-| null         | `nil`                   |
+| null         | `null`                  |
 | object/array | `string` (compact JSON) |
+
+### null
+
+A JSON `null` comes back as `null`, which is different from a path that doesn't exist (`json` raises an error for that one, `json_exists` returns `false`). Compare it with `== null` or match it:
+
+```def
+// {"id": 1, "deleted_at": null}
+assert(res.json("$.deleted_at") == null)
+assert(res.json_exists("$.deleted_at"))      // the key is there, its value is null
+
+def state as string(match res.json("$.deleted_at") (
+  null => "active",
+  _    => "deleted"
+))
+```
+
+Typed variables can't hold `null`: `def d as string(res.json("$.deleted_at"))` is a runtime error when the value is `null`. Check for `null` first.
 
 ## Errors
 

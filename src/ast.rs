@@ -116,12 +116,42 @@ pub enum Type {
     File,
 }
 
+/// The type's keyword as written in source (`integer`, `response`, …).
+impl std::fmt::Display for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Type::Integer => "integer",
+            Type::Float => "float",
+            Type::String => "string",
+            Type::Boolean => "boolean",
+            Type::Array => "array",
+            Type::Tuple => "tuple",
+            Type::DateTime => "datetime",
+            Type::Request => "request",
+            Type::Response => "response",
+            Type::Mock => "mock",
+            Type::File => "file",
+        })
+    }
+}
+
+/// One piece of an interpolated string literal (`"id={{user.id}}"`).
+#[derive(Debug, Clone, PartialEq)]
+pub enum InterpolatedPart {
+    Literal(String),
+    Expression(Expression),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Expression {
     Integer(i64),
     Float(f64),
     String(String),
+    /// A string literal with `{{expression}}` placeholders, evaluated to a
+    /// `string` each time the expression is evaluated.
+    Interpolated(Vec<InterpolatedPart>),
     Boolean(bool),
+    Null,
     Array(Vec<Expression>),
     Tuple(Vec<Expression>),
     Request {
@@ -184,6 +214,7 @@ pub enum MatchPattern {
     Float(f64),
     String(String),
     Boolean(bool),
+    Null,
     Wildcard,
 }
 

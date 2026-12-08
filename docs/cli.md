@@ -5,8 +5,7 @@ Usage: def <command> [file] [--param KEY=VALUE]...
 
 Commands:
   run    <file>   Execute a .def script
-  check  <file>   Validate without executing HTTP calls (dry-run)
-  fmt    <file>   Format a .def script (not yet implemented)
+  check  <file>   Validate without hitting the network (dry-run)
   server <file>   Start a local HTTP mock server from a .def file
   help   [topic]  Show language help topics
   lsp             Start the DefLang language server (speaks LSP over stdio)
@@ -28,9 +27,32 @@ def run workflow.def --param env=staging --param timeout=3000
 
 ## check
 
-Runs the script in dry-run mode: the full interpreter executes, but HTTP calls return a stub `200` response instead of hitting the network. `print()` and `delay()` are suppressed. `file(WRITE)`/`file(APPEND)` are stubbed the same way — no file is created or written on disk. Imports are loaded and validated recursively.
+Runs the script in dry-run mode: the full interpreter executes, but no request reaches the network. `print()` output and `delay()` pauses are suppressed, but their arguments are still evaluated and checked. `file(WRITE)`/`file(APPEND)` are stubbed — no file is created or written on disk. Imports are loaded and validated recursively.
 
-Catches syntax errors, undefined variables, unknown methods, wrong argument counts, and type errors — everything except assertions on HTTP response values or filesystem errors from `file(WRITE)`/`file(APPEND)` (a bad path or missing permissions there will only surface at `def run`, not `def check`).
+Before running anything, `check` resolves names across the **whole** script and its imports — every `if`/`else` branch, every loop body, every function, even the ones the dry-run never executes. An undefined variable, an assignment to an undeclared variable, or a call to an undefined function anywhere is reported:
+
+```def
+if false (
+  print(undefined_var)   // runtime error: undefined identifier 'undefined_var' at line 2
+)
+```
+
+This pass is lenient about order (a name declared anywhere in a scope counts as defined there); using a variable before its `def` on a path that runs is still caught by the dry-run below.
+
+Each `.do()` is resolved offline, in this order:
+
+1. **Mock** — a mock passed with `.with_mocks(...)` that matches the method and URL answers the request exactly as in `def run` (without its `.delay()`). Assertions on that response are fully checked.
+2. **Saved snapshot** — when the request uses `.snapshot()` or `.mock_with_snapshot()` and a snapshot already exists under `snapshots/`, it is replayed. Nothing is written.
+3. **Live request** — otherwise the response is unknown. Statements that read data from it (`res.status()`, `res.json(...)`, `res.expect(...)`, `res.assert_snapshot()`, …) are **skipped**, not reported as failures. Variables that would get their value from a skipped statement — a `def`, an assignment, a `push(...)`, or any variable changed inside a skipped `if`/`for`/`while` — become *unknown*: they stay declared, statements that read them are skipped as well, and a later plain assignment (`x = 5`) makes them known again. Everything else is still checked normally. `check` prints how many statements it skipped:
+
+```
+workflow.def: syntax ok
+note: 3 statements not verified — they read live HTTP responses (add a mock or a saved snapshot to check them offline)
+```
+
+Before resolving a request, `check` runs the same validation as `def run`: the path must be set, template files must exist, and every `{{placeholder}}` must have a `with_var(...)`.
+
+Catches syntax errors, undefined variables and functions (on every path), unknown methods, wrong argument counts, type errors, and failing assertions on mocked or snapshot responses. It does not catch assertions on live HTTP responses (skipped, see above), network errors, or filesystem errors from `file(WRITE)`/`file(APPEND)` (a bad path or missing permissions there will only surface at `def run`).
 
 ```bash
 def check workflow.def
@@ -46,6 +68,17 @@ All errors include the line number and file name:
 parser error: expected ')' after variable initializer at line 5 in 'workflow.def'
 runtime error: undefined identifier 'base_url' at line 12 in 'helpers.def'
 ```
+
+## server
+
+Starts a local HTTP server from the mocks declared at the top level of a `.def` file. Each mock becomes an endpoint; every request is logged. Default port: `8765`.
+
+```bash
+def server mocks.def
+def server mocks.def --port 3000
+```
+
+Matching is by method (case-insensitive) and exact path; the query string is ignored. Mocks may use full URLs (`https://api.example.com/users`) or bare paths (`/users`). An unknown path returns `404 mock not found: GET /path`. The server refuses to start if a mock has no `.reply()`/`.fail()` or if two mocks share the same method and path. See [Mocks](mocks.md) and the [README](../README.md#mock-server) for a full example.
 
 ## lsp
 

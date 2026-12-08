@@ -24,14 +24,9 @@ if enabled (
   print("boolean else branch")
 )
 
-print(default_flag)
-print(enabled)
-print(disabled)
-print(label)
-
-assert(default_flag == false)
-assert(enabled == true)
-assert(disabled == false)
+assert(default_flag == false, "boolean should default to false, got {{default_flag}}")
+assert(enabled == true, "enabled should be true, got {{enabled}}")
+assert(disabled == false, "disabled should be false, got {{disabled}}")
 assert(toggle(enabled) == false)
 assert(toggle(disabled) == true)
 assert((true and true) == true)
@@ -39,7 +34,7 @@ assert((true and false) == false)
 assert((false or true) == true)
 assert((false or false) == false)
 assert((not true) == false)
-assert(label == "on")
+assert(label == "on", "match on true should give \"on\", got \"{{label}}\"")
 print("all assertions passed")
 
 // Const — immutable boolean binding

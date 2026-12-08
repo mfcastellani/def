@@ -14,7 +14,7 @@ def res as response(
     .do()
 )
 
-assert(res.ok())
+assert(res.ok(), "page request failed: {{res.describe_status()}}")
 
 // body_matches — regex against the full body
 assert(res.body_matches("<title>.+</title>"))
@@ -25,24 +25,18 @@ def page_title as string(res.html("title"))
 def hero_text as string(res.html("h1.hero"))
 def description as string(res.html("p"))
 
-assert(page_title == "DefLang Docs")
-assert(hero_text == "Welcome to DefLang")
+assert(page_title == "DefLang Docs", "<title> was \"{{page_title}}\"")
+assert(hero_text == "Welcome to DefLang", "h1.hero was \"{{hero_text}}\"")
 
 // html_all — all matching elements; declare as array() then assign
 def feature_list as array()
 feature_list = res.html_all("li")
 
-assert(feature_list[0] == "Typed variables")
-assert(feature_list[1] == "Fluent HTTP client")
-assert(feature_list[2] == "Mocks and snapshots")
+assert(feature_list == array("Typed variables", "Fluent HTTP client", "Mocks and snapshots"), "feature list was {{feature_list}}")
 
 // html_attr — attribute value of first match
 def repo_url as string(res.html_attr("a", "href"))
-assert(repo_url == "https://github.com/mfcastellani/def")
+assert(repo_url == "https://github.com/mfcastellani/def", "repo link was {{repo_url}}")
 
-print("title:       {{page_title}}")
-print("hero:        {{hero_text}}")
 print("description: {{description}}")
-print("features:    {{feature_list[0]}}, {{feature_list[1]}}, {{feature_list[2]}}")
-print("repo url:    {{repo_url}}")
 print("all html assertions passed")

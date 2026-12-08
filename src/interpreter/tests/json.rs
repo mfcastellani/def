@@ -83,7 +83,7 @@ fn json_null_value() {
         Path::new("."),
     )
     .unwrap();
-    assert_eq!(result, Value::Nil);
+    assert_eq!(result, Value::Null);
 }
 
 #[test]
@@ -329,4 +329,51 @@ fn json_integration_with_mock_and_body_from() {
         dir.to_str().unwrap(),
     );
     assert_eq!(value, Value::Boolean(true));
+}
+
+// ── null ──────────────────────────────────────────────────────────────────────
+
+fn json_null_script(assertions: &str) -> String {
+    format!(
+        r#"
+def m as mock(GET, "https://api.example.com/u")
+  .reply(200, """{{"id": 1, "deleted_at": null, "tags": [null, "x"]}}""")
+def res as response(request(GET).path("https://api.example.com/u").with_mocks(m).do())
+{assertions}
+"#
+    )
+}
+
+#[test]
+fn json_null_compares_equal_to_null_literal() {
+    let value = run(&json_null_script(
+        "assert(res.json(\"$.deleted_at\") == null)\n\
+         assert(res.json(\"$.tags[0]\") == null)\n\
+         assert(res.json(\"$.id\") != null)\n\
+         assert(res.json_exists(\"$.deleted_at\"))",
+    ));
+    assert_eq!(value, Value::Boolean(true));
+}
+
+#[test]
+fn json_null_works_in_match_and_interpolation() {
+    let value = run(&json_null_script(
+        "def state as string(match res.json(\"$.deleted_at\") ( null => \"active\", _ => \"deleted\" ))\n\
+         def shown as string(\"deleted_at={{res.json(\\\"$.deleted_at\\\")}}\")\n\
+         assert(state == \"active\")\n\
+         assert(shown == \"deleted_at=null\")",
+    ));
+    assert_eq!(value, Value::Boolean(true));
+}
+
+#[test]
+fn json_null_into_typed_variable_explains_how_to_handle_it() {
+    let error = interpret_error(
+        &json_null_script("def d as string(res.json(\"$.deleted_at\"))"),
+        ".",
+    );
+    assert!(
+        matches!(&error, DefError::Runtime(m) if m.contains("got null — typed variables can't hold null")),
+        "{error:?}"
+    );
 }

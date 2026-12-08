@@ -1,4 +1,15 @@
 #!/usr/bin/env bash
+# Runs every example under examples/.
+#
+#   ./examples/run_all.sh              # def check + def run on every example
+#   ./examples/run_all.sh --skip-http  # skip `def run` for examples that need the network
+#
+# Examples are discovered automatically, so a new .def file is covered without
+# editing this script. Only two lists are maintained by hand:
+#   - MODULES:          files that are imported by other examples, not run directly
+#   - NETWORK_EXAMPLES: examples whose `def run` needs internet access
+# Every example (network or not) is also validated with `def check`, which
+# never touches the network.
 set -u
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -9,71 +20,94 @@ TEXT_FILES_OUTPUT="$REPO_ROOT/examples/text_files/output.txt"
 trap 'rm -f "$TEXT_FILES_OUTPUT"' EXIT
 
 skip_http=false
-if [[ "${1:-}" == "--skip-http" ]]; then
-  skip_http=true
-fi
+for arg in "$@"; do
+  case "$arg" in
+    --skip-http) skip_http=true ;;
+    *)
+      echo "usage: $0 [--skip-http]" >&2
+      exit 2
+      ;;
+  esac
+done
 
-local_examples=(
-  "examples/assertions/assert.def"
-  "examples/language/conditionals.def"
-  "examples/language/delay.def"
-  "examples/language/imported-math.def"
-  "examples/language/match.def"
-  "examples/language/returned-value.def"
-  "examples/language/fibonacci.def"
-  "examples/types/array.def"
-  "examples/types/boolean.def"
-  "examples/types/datetime.def"
-  "examples/types/float.def"
-  "examples/types/integer.def"
-  "examples/types/string.def"
-  "examples/types/tuple.def"
-  "examples/env/request_env.def"
-  "examples/mocks/basic_mock.def"
-  "examples/language/error_handling.def"
-  "examples/language/loops.def"
-  "examples/assertions/json_assertions.def"
-  "examples/brazilian_docs/cpf.def"
-  "examples/brazilian_docs/cnpj.def"
-  "examples/text_files/read_file.def"
-  "examples/text_files/read_all.def"
-  "examples/text_files/write_file.def"
-  "examples/text_files/append_file.def"
-  "examples/xml/scraping.def"
-  "examples/xml/soap.def"
+MODULES=(
+  "examples/language/imports/math.def"
+  "examples/jsonplaceholder/jsonplaceholder.def"
 )
 
-http_examples=(
-  "examples/language/basic_request.def"
-  "examples/headers/request_headers.def"
-  "examples/query-string/request_query_string.def"
+NETWORK_EXAMPLES=(
   "examples/body/request_body_json.def"
   "examples/body/request_body_text.def"
+  "examples/debugging/inspect.def"
+  "examples/headers/request_headers.def"
   "examples/jsonplaceholder/main.def"
+  "examples/language/basic_request.def"
+  "examples/language/expect.def"
+  "examples/language/request_with_retry.def"
+  "examples/query-string/request_query_string.def"
+  "examples/snapshot/basic-snapshot.def"
+  "examples/snapshot/mock-with-snapshot.def"
   "examples/xml/note_example.def"
 )
 
-examples=("${local_examples[@]}")
-if [[ "$skip_http" == false ]]; then
-  examples+=("${http_examples[@]}")
+contains() {
+  local needle="$1"
+  shift
+  local item
+  for item in "$@"; do
+    [[ "$item" == "$needle" ]] && return 0
+  done
+  return 1
+}
+
+cd "$REPO_ROOT" || exit 1
+
+echo "==> building def"
+if ! cargo build --quiet; then
+  echo "FAILED: cargo build"
+  exit 1
 fi
+DEF="$REPO_ROOT/target/debug/def"
 
-failed=0
+examples=()
+while IFS= read -r file; do
+  contains "$file" "${MODULES[@]}" || examples+=("$file")
+done < <(find examples -name '*.def' | LC_ALL=C sort)
 
+failures=()
+
+echo
+echo "==> def check (all ${#examples[@]} examples, offline)"
 for example in "${examples[@]}"; do
-  echo
-  echo "==> $example"
-  if ! cargo run --manifest-path "$REPO_ROOT/Cargo.toml" -- run "$REPO_ROOT/$example"; then
-    echo "FAILED: $example"
-    failed=1
+  if output=$("$DEF" check "$example" 2>&1); then
+    echo "ok      $example"
+  else
+    echo "FAILED  $example"
+    echo "$output" | sed 's/^/        /'
+    failures+=("check $example")
   fi
 done
 
-if [[ "$failed" -ne 0 ]]; then
+for example in "${examples[@]}"; do
+  if [[ "$skip_http" == true ]] && contains "$example" "${NETWORK_EXAMPLES[@]}"; then
+    continue
+  fi
   echo
-  echo "Some examples failed."
+  echo "==> def run $example"
+  if ! "$DEF" run "$example"; then
+    echo "FAILED: $example"
+    failures+=("run $example")
+  fi
+done
+
+echo
+if [[ "$skip_http" == true ]]; then
+  echo "(skipped def run for ${#NETWORK_EXAMPLES[@]} network examples)"
+fi
+if [[ ${#failures[@]} -ne 0 ]]; then
+  echo "${#failures[@]} failure(s):"
+  printf '  %s\n' "${failures[@]}"
   exit 1
 fi
 
-echo
 echo "All examples passed."

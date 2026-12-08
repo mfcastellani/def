@@ -252,18 +252,50 @@ fn request_header_rejects_wrong_argument_count() {
         ".",
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("request.header expects 1 tuple argument"))
+        matches!(&error, DefError::Runtime(message) if message.contains("request.header expects tuple(\"name\", value) or (\"name\", value)")),
+        "{error:?}"
     );
 }
 
 #[test]
-fn request_header_rejects_non_string_arguments() {
-    let error = interpret_error(
-        "def r as request(GET)\nr.header(tuple(\"Accept\", 10))",
+fn request_header_accepts_tuple_and_two_argument_forms() {
+    let interpreter = interpreter_after(
+        "def r as request(GET)\n\
+         r.header(tuple(\"Accept\", \"application/json\"))\n\
+         r.header(\"X-Trace\", \"abc\")",
         ".",
     );
+    let headers = request_headers(&interpreter, "r");
+    assert_eq!(header_value(&headers, "Accept"), Some("application/json".to_string()));
+    assert_eq!(header_value(&headers, "X-Trace"), Some("abc".to_string()));
+}
+
+#[test]
+fn request_header_converts_numeric_and_boolean_values_in_both_forms() {
+    let interpreter = interpreter_after(
+        "def r as request(GET)\n\
+         r.header(tuple(\"X-Page\", 2))\n\
+         r.header(\"X-Ratio\", 1.5)\n\
+         r.header(\"X-Debug\", true)",
+        ".",
+    );
+    let headers = request_headers(&interpreter, "r");
+    assert_eq!(header_value(&headers, "X-Page"), Some("2".to_string()));
+    assert_eq!(header_value(&headers, "X-Ratio"), Some("1.5".to_string()));
+    assert_eq!(header_value(&headers, "X-Debug"), Some("true".to_string()));
+}
+
+#[test]
+fn request_header_rejects_non_string_name_and_non_primitive_value() {
+    let error = interpret_error("def r as request(GET)\nr.header(1, \"x\")", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("tuple value must be a string"))
+        matches!(&error, DefError::Runtime(m) if m.contains("the name must be a string")),
+        "{error:?}"
+    );
+    let error = interpret_error("def r as request(GET)\nr.header(\"X\", array(1))", ".");
+    assert!(
+        matches!(&error, DefError::Runtime(m) if m.contains("request.header value must be a string, integer, float, or boolean")),
+        "{error:?}"
     );
 }
 

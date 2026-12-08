@@ -6,6 +6,7 @@ mod interpreter;
 mod lexer;
 mod lsp;
 mod parser;
+mod resolver;
 mod server;
 mod value;
 
@@ -39,18 +40,13 @@ enum Command {
         #[arg(long = "param", value_name = "KEY=VALUE")]
         params: Vec<String>,
     },
-    /// Validate a .def script without making HTTP calls (dry-run)
+    /// Validate a .def script without touching the network (dry-run)
     Check {
         /// Path to the .def file to validate
         file: String,
         /// Pass a named parameter: --param key=value (repeatable)
         #[arg(long = "param", value_name = "KEY=VALUE")]
         params: Vec<String>,
-    },
-    /// Format a .def script (not yet implemented)
-    Fmt {
-        /// Path to the .def file to format
-        file: String,
     },
     /// Start a local HTTP mock server from a .def file
     Server {
@@ -98,10 +94,6 @@ fn main() {
                 eprintln!("{error}");
                 process::exit(1);
             }
-        }
-        Command::Fmt { file } => {
-            eprintln!("fmt: not yet implemented (file: {file})");
-            process::exit(1);
         }
         Command::Server { file, port } => {
             if let Err(error) = server::serve(&file, port) {
@@ -156,8 +148,15 @@ fn check(path: &str, params: HashMap<String, String>) -> DefResult<()> {
         .map_err(|error| DefError::Runtime(format!("failed to read '{path}': {error}")))?;
 
     let base_dir = Path::new(path).parent().unwrap_or(Path::new("."));
-    checker::check_source(&source, base_dir, path, params)?;
+    let skipped = checker::check_source(&source, base_dir, path, params)?;
 
     println!("{path}: syntax ok");
+    if skipped > 0 {
+        let noun = if skipped == 1 { "statement" } else { "statements" };
+        println!(
+            "note: {skipped} {noun} not verified — they read live HTTP responses \
+             (add a mock or a saved snapshot to check them offline)"
+        );
+    }
     Ok(())
 }

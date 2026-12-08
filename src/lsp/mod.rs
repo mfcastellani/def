@@ -150,7 +150,7 @@ fn schedule_check(
                     return; // a newer edit landed while the check was running
                 }
                 let diags = match result {
-                    Ok(()) => vec![],
+                    Ok(_) => vec![],
                     Err(e) => vec![diagnostics::from_def_error(&e, &text)],
                 };
                 diagnostics::publish(&sender, uri, Some(version), diags);

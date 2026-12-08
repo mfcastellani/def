@@ -29,9 +29,10 @@ assert(res.json("$.name") == "Marcelo")
 assert(res.json("$.active") == true)
 
 assert(res.json("$.score") == 9.5)
+assert(res.json("$.deleted") == null, "user should not be deleted")
 ```
 
-Written in Rust. The language pipeline (lexer, parser, AST, interpreter) is complete and all examples run against live APIs.
+Written in Rust. The language pipeline (lexer, parser, AST, interpreter) is complete. Examples run against mocks, recorded snapshots, or live public APIs.
 
 ## Installation
 
@@ -53,14 +54,15 @@ Or run directly from a clone:
 
 ```bash
 cargo run -- run examples/types/integer.def
-./examples/run_all.sh         # run all examples (requires network)
-./examples/run_all.sh --skip-http
+./examples/run_all.sh             # def check + def run on every example (some need network)
+./examples/run_all.sh --skip-http # offline: still checks every example, runs only offline ones
 ```
 
 ## What DefLang Does
 
-- **Typed variables** — `integer`, `float`, `string`, `boolean`, `array`, `tuple`, `datetime`; add `const` for immutable bindings that reject reassignment at runtime; multiline strings with `"""..."""` (auto-dedent); string escape sequences (`\n`, `\t`, `\\`, `\"`)
+- **Typed variables** — `integer`, `float`, `string`, `boolean`, `array`, `tuple`, `datetime`; add `const` for immutable bindings that reject reassignment at runtime; `{{expression}}` interpolation in every string literal; multiline strings with `"""..."""` (auto-dedent); string escape sequences (`\n`, `\t`, `\\`, `\"`, `\{`); `null` for absent values such as a JSON `null` (`res.json("$.deleted_at") == null`)
 - **Fluent HTTP client** — build requests with `.path()`, `.header()`, `.body_from()`, `.do()`; inspect responses with `.status()`, `.json()`, `.expect()`
+- **Assertions with messages** — `assert(cond)` or `assert(cond, "message")`; the message supports `{{...}}`, so CI logs show the actual value: `assertion failed: POST /users should return 201, got 409 Conflict`
 - **Control flow** — `if`/`else`, `for`, `while do`, `match`, user-defined functions; `range(1..10)` for integer ranges
 - **Retry and backoff** — `retries(n)` with `fixed`, `linear`, or `exponential` backoff and per-attempt `timeout`
 - **Mocks** — intercept HTTP calls with pre-configured responses for testing and offline workflows; run `def server mocks.def` to expose mocks as a real local HTTP server
@@ -68,7 +70,7 @@ cargo run -- run examples/types/integer.def
 - **Imports** — split workflows into modules; share helpers across files
 - **Environment variables** — load defaults from `.edef` files, override with system env
 - **CLI parameters** — pass typed values at runtime with `--param KEY=VALUE`
-- **Dry-run mode** — `def check` validates the full script without making any HTTP calls
+- **Dry-run mode** — `def check` validates the full script without touching the network; mocks and saved snapshots answer requests offline so assertions on them are checked too
 - **JSON path** — extract and assert on response fields with `res.json("$.user.name")`
 - **Snapshot assertions** — save a response baseline with `.snapshot()` and validate structural consistency on every run with `res.assert_snapshot()`
 - **HTML support** — query HTML responses with CSS selectors (`res.html()`, `res.html_all()`, `res.html_attr()`), regex matching (`res.body_matches()`), and submit forms with `.form_from()` and `.fdef` files

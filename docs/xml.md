@@ -24,7 +24,7 @@ Tag names accept letters, digits, `_`, and `-`; the same rule applies to namespa
 
 ## Return Types
 
-Element text and attribute values are always returned as `string`. Text content is the concatenation of all descendant text nodes, trimmed. `xml_count` returns an `integer`. `xml_ns` returns `nil` — it is a side-effecting builder call, not a value producer (see [Namespaces](#namespaces)).
+Element text and attribute values are always returned as `string`. Text content is the concatenation of all descendant text nodes, trimmed. `xml_count` returns an `integer`. `xml_ns` returns `null` — it is a side-effecting builder call, not a value producer (see [Namespaces](#namespaces)).
 
 ## Namespaces
 
@@ -63,7 +63,7 @@ the `user:` prefix above resolves `user:GetUserResponse` correctly even though t
 
 **Rules:**
 
-- **`xml_ns` must be called directly on a named response variable** (`res.xml_ns(...)`, not `some_expression().xml_ns(...)`), as its own statement — it mutates that variable's namespace registry in place, the same way `request.header(...)` mutates a named request. It is not chainable and does not return a usable value (`nil`); calling it anywhere else raises a clear runtime error.
+- **`xml_ns` must be called directly on a named response variable** (`res.xml_ns(...)`, not `some_expression().xml_ns(...)`), as its own statement — it mutates that variable's namespace registry in place, the same way `request.header(...)` mutates a named request. It is not chainable and does not return a usable value (`null`); calling it anywhere else raises a clear runtime error.
 - **Unprefixed segments are namespace-agnostic** — `res.xml("/Envelope/Body")` matches `Envelope`/`Body` by local name only, regardless of any namespace they belong to. This is exactly the pre-1.0 behavior, preserved unconditionally so every path that worked before namespaces existed keeps working.
 - **Unknown prefix** — using a `prefix:tag` segment whose prefix was never registered with `xml_ns` raises `runtime error: unknown xml namespace prefix '...'`, distinct from a syntax error.
 - **Duplicate registration** — calling `xml_ns` again with a prefix that's already registered replaces its URI; the last registration for a given prefix wins (the same rule `request.header` uses for repeated header names).

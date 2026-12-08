@@ -27,6 +27,7 @@ pub(super) fn new_request_value(method: &str) -> Value {
         mocks: Vec::new(),
         snapshot: false,
         mock_with_snapshot: false,
+        stub: false,
     })
 }
 
@@ -40,6 +41,7 @@ pub(super) fn apply_request_method(
     name: &str,
     args: Vec<Value>,
     base_dir: &Path,
+    dry_run: bool,
 ) -> DefResult<RequestMethodResult> {
     match name {
         "path" => {
@@ -60,7 +62,7 @@ pub(super) fn apply_request_method(
             Ok(RequestMethodResult::Request)
         }
         "header" => {
-            let (name, value) = request_header_from_args(args)?;
+            let (name, value) = name_value_args("request.header", args)?;
             set_request_header(&mut request.headers, &name, &value)?;
             Ok(RequestMethodResult::Request)
         }
@@ -86,7 +88,7 @@ pub(super) fn apply_request_method(
             Ok(RequestMethodResult::Request)
         }
         "query_string" => {
-            let (name, value) = request_query_string_from_args(args)?;
+            let (name, value) = name_value_args("request.query_string", args)?;
             set_request_query_string(&mut request.query_strings, &name, &value)?;
             Ok(RequestMethodResult::Request)
         }
@@ -375,6 +377,13 @@ pub(super) fn apply_request_method(
                 )));
             }
 
+            if dry_run {
+                let response = dry_run_response(request, base_dir)?;
+                request.stub = response.stub;
+                request.status = Some(response.status);
+                return Ok(RequestMethodResult::Value(Value::Response(response)));
+            }
+
             if request.mock_with_snapshot {
                 let url = request.path.as_deref().unwrap_or("unknown").to_string();
                 let base_name = snapshot_slug(&request.method, &url);
@@ -403,6 +412,10 @@ pub(super) fn apply_request_method(
                     "request.status expects 0 arguments, got {}",
                     args.len()
                 )));
+            }
+
+            if request.stub {
+                return Err(DefError::DryRunUnknown("request.status()".to_string()));
             }
 
             request
@@ -435,28 +448,6 @@ fn set_request_header(
     Ok(())
 }
 
-fn request_header_from_args(args: Vec<Value>) -> DefResult<(String, String)> {
-    match args.as_slice() {
-        [Value::Tuple { key, value }] => {
-            let Value::String(value) = value.as_ref() else {
-                return Err(DefError::Runtime(
-                    "request.header tuple value must be a string".to_string(),
-                ));
-            };
-
-            Ok((key.clone(), value.clone()))
-        }
-        [Value::String(name), Value::String(value)] => Ok((name.clone(), value.clone())),
-        [_] => Err(DefError::Runtime(
-            "request.header expects a tuple(\"Name\", \"value\") argument".to_string(),
-        )),
-        _ => Err(DefError::Runtime(format!(
-            "request.header expects 1 tuple argument, got {}",
-            args.len()
-        ))),
-    }
-}
-
 fn set_request_query_string(
     query_strings: &mut Vec<(String, String)>,
     name: &str,
@@ -474,25 +465,31 @@ fn set_request_query_string(
     Ok(())
 }
 
-fn request_query_string_from_args(args: Vec<Value>) -> DefResult<(String, String)> {
-    match args.as_slice() {
-        [Value::Tuple { key, value }] => {
-            let Value::String(value) = value.as_ref() else {
-                return Err(DefError::Runtime(
-                    "request.query_string tuple value must be a string".to_string(),
-                ));
-            };
-
-            Ok((key.clone(), value.clone()))
+/// Arguments of `.header(...)` / `.query_string(...)` on requests and mocks.
+/// Both forms are accepted everywhere:
+///
+///   .header(tuple("Name", value))   // one tuple
+///   .header("Name", value)          // name and value
+///
+/// The name must be a string; the value may be a string, integer, float or
+/// boolean (converted to text the same way `with_var` does).
+pub(super) fn name_value_args(method: &str, args: Vec<Value>) -> DefResult<(String, String)> {
+    let usage = format!("{method} expects tuple(\"name\", value) or (\"name\", value)");
+    let (name, value) = match args.as_slice() {
+        [Value::Tuple { key, value }] => (key.clone(), value.as_ref()),
+        [Value::String(name), value] => (name.clone(), value),
+        [_, _] => return Err(DefError::Runtime(format!("{usage}: the name must be a string"))),
+        [_] => return Err(DefError::Runtime(format!("{usage}, got a single non-tuple argument"))),
+        _ => {
+            return Err(DefError::Runtime(format!("{usage}, got {} arguments", args.len())))
         }
-        [_] => Err(DefError::Runtime(
-            "request.query_string expects a tuple(\"name\", \"value\") argument".to_string(),
-        )),
-        _ => Err(DefError::Runtime(format!(
-            "request.query_string expects 1 tuple argument, got {}",
-            args.len()
-        ))),
-    }
+    };
+    let value = primitive_to_string(value).map_err(|_| {
+        DefError::Runtime(format!(
+            "{method} value must be a string, integer, float, or boolean"
+        ))
+    })?;
+    Ok((name, value))
 }
 
 fn request_var_from_args(args: Vec<Value>) -> DefResult<(String, String)> {
@@ -780,37 +777,87 @@ fn execute_http_request(request: &mut RequestValue) -> DefResult<Value> {
     Err(DefError::Request(last_error))
 }
 
+/// Returns the response of the first mock matching `request`, if any.
+/// `apply_delay` is false under dry-run so `def check` never sleeps.
+fn mocked_response(request: &RequestValue, path: &str, apply_delay: bool) -> DefResult<Option<ResponseValue>> {
+    let Some(mock) = request
+        .mocks
+        .iter()
+        .find(|mock| mock.method.eq_ignore_ascii_case(&request.method) && mock.url == path)
+    else {
+        return Ok(None);
+    };
+    if !mock.configured {
+        return Err(DefError::Runtime(format!(
+            "mock for {} {} has no reply configured — call .reply() or .fail()",
+            mock.method, mock.url
+        )));
+    }
+    if apply_delay && mock.delay_ms > 0 {
+        thread::sleep(Duration::from_millis(mock.delay_ms));
+    }
+    Ok(Some(ResponseValue {
+        status: mock.status,
+        body: mock.body.clone(),
+        headers: mock.headers.clone(),
+        duration_ms: mock.delay_ms as i64,
+        method: request.method.clone(),
+        url: path.to_string(),
+        namespaces: Vec::new(),
+        stub: false,
+    }))
+}
+
+fn request_path(request: &RequestValue) -> DefResult<String> {
+    request
+        .path
+        .clone()
+        .ok_or_else(|| DefError::Runtime("request.path must be set before request.do".to_string()))
+}
+
+/// Resolves a request under `def check` without touching the network.
+///
+/// The same validation as a real `.do()` runs first (path set, no unresolved
+/// template variables). Then, in order: a matching mock answers the request;
+/// a saved snapshot answers it when the request uses `.snapshot()` or
+/// `.mock_with_snapshot()`; otherwise a stub response is returned, and reading
+/// any data from it raises `DefError::DryRunUnknown` so the dependent statement
+/// is skipped rather than reported as a failure.
+fn dry_run_response(request: &RequestValue, base_dir: &Path) -> DefResult<ResponseValue> {
+    check_unresolved_vars(request)?;
+    let path = request_path(request)?;
+
+    if let Some(response) = mocked_response(request, &path, false)? {
+        return Ok(response);
+    }
+
+    if request.snapshot || request.mock_with_snapshot {
+        let base_name = snapshot_slug(&request.method, &path);
+        let snapshots_dir = base_dir.join("snapshots");
+        if let Some(response) = load_response_snapshot(&snapshots_dir, &base_name, &request.method, &path) {
+            return Ok(response);
+        }
+    }
+
+    Ok(ResponseValue {
+        status: 200,
+        body: String::new(),
+        headers: Vec::new(),
+        duration_ms: 0,
+        method: request.method.clone(),
+        url: path,
+        namespaces: Vec::new(),
+        stub: true,
+    })
+}
+
 fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
     check_unresolved_vars(request)?;
-
-    let path = request
-        .path
-        .as_ref()
-        .ok_or_else(|| DefError::Runtime("request.path must be set before request.do".to_string()))?
-        .clone();
+    let path = request_path(request)?;
 
     // Check mocks first
-    for mock in &request.mocks {
-        if mock.method.eq_ignore_ascii_case(&request.method) && mock.url == path {
-            if !mock.configured {
-                return Err(DefError::Runtime(format!(
-                    "mock for {} {} has no reply configured — call .reply() or .fail()",
-                    mock.method, mock.url
-                )));
-            }
-            if mock.delay_ms > 0 {
-                thread::sleep(Duration::from_millis(mock.delay_ms));
-            }
-            return Ok(Value::Response(ResponseValue {
-                status: mock.status,
-                body: mock.body.clone(),
-                headers: mock.headers.clone(),
-                duration_ms: mock.delay_ms as i64,
-                method: request.method.clone(),
-                url: path.clone(),
-                namespaces: Vec::new(),
-            }));
-        }
+    if let Some(response) = mocked_response(request, &path, true)? {
+        return Ok(Value::Response(response));
     }
 
     let mut agent_builder = ureq::AgentBuilder::new();
@@ -856,6 +903,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
                 method: request.method.clone(),
                 url: path.clone(),
                 namespaces: Vec::new(),
+                stub: false,
             }));
         }
         Err(ureq::Error::Transport(transport)) => {
@@ -891,6 +939,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
         method: request.method.clone(),
         url: path.clone(),
         namespaces: Vec::new(),
+        stub: false,
     }))
 }
 
@@ -998,7 +1047,7 @@ fn navigate_json<'a>(
 
 fn json_to_def_value(v: &serde_json::Value) -> Value {
     match v {
-        serde_json::Value::Null => Value::Nil,
+        serde_json::Value::Null => Value::Null,
         serde_json::Value::Bool(b) => Value::Boolean(*b),
         serde_json::Value::Number(n) => {
             if let Some(i) = n.as_i64() {
@@ -1207,12 +1256,27 @@ pub(super) fn apply_response_xml_ns(response: &mut ResponseValue, args: Vec<Valu
 
 // ── response methods ──────────────────────────────────────────────────────────
 
+/// Response methods that read data from the response (status, headers, body).
+const RESPONSE_DATA_METHODS: &[&str] = &[
+    "body", "status", "headers", "header", "duration", "ok", "size", "content_type",
+    "body_contains", "describe_status", "json", "json_exists", "xml", "xml_all",
+    "xml_attr", "xml_attr_all", "xml_exists", "xml_count", "body_matches", "html",
+    "html_all", "html_attr", "assert_snapshot",
+];
+
 pub(super) fn call_response_method(
     response: ResponseValue,
     name: &str,
     args: Vec<Value>,
     base_dir: &Path,
 ) -> DefResult<Value> {
+    // A stub response (dry-run, no mock or snapshot) carries no real data:
+    // every data accessor is unknown. `inspect()` (debug output) and unknown
+    // method names still go through the normal path, so typos are reported.
+    if response.stub && RESPONSE_DATA_METHODS.contains(&name) {
+        return Err(DefError::DryRunUnknown(format!("response.{name}()")));
+    }
+
     match name {
         "body" => {
             if !args.is_empty() {
@@ -1862,6 +1926,7 @@ fn load_response_snapshot(snapshots_dir: &Path, base_name: &str, method: &str, u
         method: method.to_string(),
         url: url.to_string(),
         namespaces: Vec::new(),
+        stub: false,
     })
 }
 

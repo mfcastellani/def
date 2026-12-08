@@ -37,6 +37,17 @@ assert(res.json_exists("$.roles[0]"))
 assert(not res.json_exists("$.missing"))
 assert(not res.json_exists("$.address.zip"))
 
+// null — a JSON null is the null literal (different from a missing path)
+assert(res.json("$.deleted") == null)
+assert(res.json_exists("$.deleted"))
+assert(res.json("$.name") != null)
+
+def status_label as string(match res.json("$.deleted") (
+  null => "active",
+  _    => "deleted"
+))
+assert(status_label == "active")
+
 // Store values in variables to print them
 def user_id as integer(res.json("$.id"))
 def user_name as string(res.json("$.name"))
@@ -47,4 +58,5 @@ print("id:         {{user_id}}")
 print("name:       {{user_name}}")
 print("city:       {{user_city}}")
 print("first role: {{first_role}}")
+print("deleted:    {{res.json(\"$.deleted\")}} ({{status_label}})")
 print("all json assertions passed")

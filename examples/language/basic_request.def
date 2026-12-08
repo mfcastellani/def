@@ -13,8 +13,8 @@ def res as response(
   r.path("https://google.com").do()
 )
 
-print(res.body())
-print(res.status())
+// The body of a real page is long — print a summary instead of all of it.
+print("status: {{res.describe_status()}}, {{res.size()}} bytes in {{res.duration()}}ms")
 
 assert(res.status() == 200)
 
@@ -30,5 +30,5 @@ response_body = r2.do()
 
 def status as integer(r2.status())
 
-print(response_body)
-print(status)
+print("second request: status {{status}}, body received: {{response_body != \"\"}}")
+assert(response_body != "")

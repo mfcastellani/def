@@ -1,6 +1,6 @@
 [package]
 name = "deflang"
-version = "0.9.1"
+version = "0.10.0"
 edition = "2021"
 rust-version = "1.96"
 description = "A scripting language for HTTP workflows"
@@ -9,6 +9,8 @@ repository = "https://github.com/mfcastellani/def"
 readme = "README.md"
 keywords = ["http", "scripting", "testing", "api"]
 categories = ["command-line-utilities", "development-tools::testing"]
+# The VS Code extension is published separately to the marketplace.
+exclude = ["vscode-extension/"]
 
 [[bin]]
 name = "def"

@@ -1,12 +1,13 @@
 use std::{thread, time::Duration};
 
-use crate::ast::{Expression, FunctionDefinition, Statement, Stmt};
+use crate::ast::{Expression, FunctionDefinition};
 use crate::error::{DefError, DefResult};
-use crate::lexer::Lexer;
-use crate::parser::Parser;
 use crate::value::Value;
 
-use super::{coerce_value_to_type, new_request_value, printable_value, Interpreter, ScopeFrame, ScopeStack};
+use super::{coerce_value_to_type, describe_value, new_request_value, printable_value, Interpreter, ScopeFrame, ScopeStack};
+
+/// Largest array `range(start..end)` may produce.
+const MAX_RANGE_LEN: i128 = 10_000_000;
 
 impl Interpreter {
     pub(super) fn call_function(
@@ -95,44 +96,61 @@ impl Interpreter {
         }
 
         let mut function_scopes = vec![function_scope];
-        let mut last_value = Value::Nil;
-        for stmt in &function.body {
-            last_value = self
-                .execute_statement(&stmt.inner, &mut function_scopes)
-                .map_err(|e| match e {
-                    DefError::LoopBreak => DefError::Runtime(
-                        "break() called outside of a loop".to_string(),
-                    ),
-                    DefError::LoopNext => DefError::Runtime(
-                        "next() called outside of a loop".to_string(),
-                    ),
-                    other => other,
-                })?;
-        }
-
-        Ok(last_value)
+        self.execute_body(&function.body, &mut function_scopes)
+            .map_err(|e| match e {
+                DefError::LoopBreak => DefError::Runtime(
+                    "break() called outside of a loop".to_string(),
+                ),
+                DefError::LoopNext => DefError::Runtime(
+                    "next() called outside of a loop".to_string(),
+                ),
+                other => other,
+            })
     }
 
+    /// `assert(condition)` or `assert(condition, "message")`. The message is
+    /// any string expression (interpolation included) and is appended to the
+    /// failure: `assertion failed: <message>`. It is only evaluated when the
+    /// assertion fails — except under `def check`, which always evaluates it so
+    /// errors in the message are reported without needing a failing run.
     fn call_assert(&mut self, args: &[Expression], scopes: &mut ScopeStack) -> DefResult<Value> {
-        if args.len() != 1 {
+        if args.is_empty() || args.len() > 2 {
             return Err(DefError::Runtime(format!(
-                "assert expects 1 boolean expression, got {}",
+                "assert expects a boolean expression and an optional message, got {} arguments",
                 args.len()
             )));
         }
 
         let value = self.evaluate_expression(&args[0], scopes)?;
-        let Value::Boolean(value) = value else {
+        let Value::Boolean(passed) = value else {
             return Err(DefError::Runtime(
                 "assert expects a boolean expression".to_string(),
             ));
         };
 
-        if !value {
-            return Err(DefError::Runtime("assertion failed".to_string()));
+        let message = match args.get(1) {
+            Some(message) if !passed || self.dry_run => {
+                match self.evaluate_expression(message, scopes)? {
+                    Value::String(text) => Some(text),
+                    other => {
+                        return Err(DefError::Runtime(format!(
+                            "assert message must be a string, got {}",
+                            describe_value(&other)
+                        )))
+                    }
+                }
+            }
+            _ => None,
+        };
+
+        if !passed {
+            return Err(DefError::Runtime(match message {
+                Some(message) => format!("assertion failed: {message}"),
+                None => "assertion failed".to_string(),
+            }));
         }
 
-        Ok(Value::Boolean(value))
+        Ok(Value::Boolean(passed))
     }
 
     fn call_delay(&mut self, args: &[Expression], scopes: &mut ScopeStack) -> DefResult<Value> {
@@ -143,10 +161,8 @@ impl Interpreter {
             )));
         }
 
-        if self.dry_run {
-            return Ok(Value::Nil);
-        }
-
+        // Under dry-run the argument is still evaluated and validated; only the
+        // sleep itself is skipped.
         let milliseconds = self.evaluate_expression(&args[0], scopes)?;
         let Value::Integer(milliseconds) = milliseconds else {
             return Err(DefError::Runtime(
@@ -160,8 +176,10 @@ impl Interpreter {
             ));
         }
 
-        thread::sleep(Duration::from_millis(milliseconds as u64));
-        Ok(Value::Nil)
+        if !self.dry_run {
+            thread::sleep(Duration::from_millis(milliseconds as u64));
+        }
+        Ok(Value::Null)
     }
 
     fn call_print(&mut self, args: &[Expression], scopes: &mut ScopeStack) -> DefResult<Value> {
@@ -172,69 +190,13 @@ impl Interpreter {
             )));
         }
 
-        if self.dry_run {
-            return Ok(Value::Nil);
+        // Under dry-run the argument is still evaluated so `def check` reports
+        // errors in it; only the output is suppressed.
+        let output = printable_value(&self.evaluate_expression(&args[0], scopes)?);
+        if !self.dry_run {
+            println!("{output}");
         }
-
-        if let Expression::String(template) = &args[0] {
-            if template.contains("{{") {
-                let template = template.clone();
-                let output = self.interpolate_print_template(&template, scopes)?;
-                println!("{output}");
-                return Ok(Value::Nil);
-            }
-        }
-
-        let value = self.evaluate_expression(&args[0], scopes)?;
-        println!("{}", printable_value(&value));
-        Ok(Value::Nil)
-    }
-
-    fn interpolate_print_template(
-        &mut self,
-        template: &str,
-        scopes: &mut ScopeStack,
-    ) -> DefResult<String> {
-        let mut output = String::new();
-        let mut remaining = template;
-
-        while let Some(open) = remaining.find("{{") {
-            output.push_str(&remaining[..open]);
-            remaining = &remaining[open + 2..];
-
-            let Some(close) = remaining.find("}}") else {
-                return Err(DefError::Runtime(
-                    "unclosed '{{' in print template".to_string(),
-                ));
-            };
-
-            let expr_src = remaining[..close].trim();
-            remaining = &remaining[close + 2..];
-
-            let mut lexer = Lexer::new(expr_src);
-            let tokens = lexer.tokenize().map_err(|e| {
-                DefError::Runtime(format!("invalid expression in print template: {e}"))
-            })?;
-            let program = Parser::new(tokens).parse_program().map_err(|e| {
-                DefError::Runtime(format!("invalid expression in print template: {e}"))
-            })?;
-
-            let Some(Stmt {
-                inner: Statement::Expression(expression),
-                ..
-            }) = program.statements.into_iter().next()
-            else {
-                return Err(DefError::Runtime(
-                    "print template placeholder must be an expression".to_string(),
-                ));
-            };
-
-            let value = self.evaluate_expression(&expression, scopes)?;
-            output.push_str(&printable_value(&value));
-        }
-
-        output.push_str(remaining);
-        Ok(output)
+        Ok(Value::Null)
     }
 
     fn call_concat(&mut self, args: &[Expression], scopes: &mut ScopeStack) -> DefResult<Value> {
@@ -322,15 +284,23 @@ impl Interpreter {
             ));
         };
 
-        let end_exclusive = end_int + 1;
-
-        if start_int > end_exclusive {
+        if start_int > end_int {
             return Err(DefError::Runtime(format!(
                 "range start ({start_int}) must not be greater than end ({end_int})"
             )));
         }
 
-        let items = (start_int..end_exclusive).map(Value::Integer).collect();
+        // `range` materializes an array, so bound its size instead of letting a
+        // typo like range(1..10000000000) exhaust memory. i128 avoids overflow
+        // when computing the length near the i64 limits.
+        let len = i128::from(end_int) - i128::from(start_int) + 1;
+        if len > MAX_RANGE_LEN {
+            return Err(DefError::Runtime(format!(
+                "range({start_int}..{end_int}) has {len} elements; the maximum is {MAX_RANGE_LEN}"
+            )));
+        }
+
+        let items = (start_int..=end_int).map(Value::Integer).collect();
         Ok(Value::Array(items))
     }
 }
@@ -387,10 +357,10 @@ pub(super) fn request_value_from_initializer(initializer: &Expression) -> DefRes
     let method = match initializer {
         Expression::Identifier(method) => method.clone(),
         Expression::String(method) => method.clone(),
-        expression => {
-            return Err(DefError::Runtime(format!(
-                "request initializer expects an HTTP method, got {expression:?}"
-            )));
+        _ => {
+            return Err(DefError::Runtime(
+                "request initializer expects an HTTP method, e.g. request(GET)".to_string(),
+            ));
         }
     };
 

@@ -133,3 +133,19 @@ fn mock_array_with_multiple_mocks() {
     );
     assert_eq!(value, Value::Boolean(true));
 }
+
+#[test]
+fn mock_header_accepts_two_argument_and_tuple_forms() {
+    let value = run(
+        r#"
+def m as mock(GET, "https://api.example.com/ping")
+  .header("X-Service", "mock")
+  .header(tuple("X-Version", 2))
+  .reply(200, "pong")
+def res as response(request(GET).path("https://api.example.com/ping").with_mocks(m).do())
+assert(res.header("X-Service") == "mock")
+assert(res.header("X-Version") == "2")
+"#,
+    );
+    assert_eq!(value, Value::Boolean(true));
+}

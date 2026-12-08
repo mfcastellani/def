@@ -7,7 +7,7 @@ use std::{
 
 use crate::ast::{
     AssignmentOperator, AssignmentTarget, BinaryOperator, EnvVarsLoad, Expression, ForLoop,
-    FunctionDefinition, IfStatement, ImportDefinition, MatchArm, Program, Statement, Stmt, Type,
+    FunctionDefinition, IfStatement, ImportDefinition, InterpolatedPart, MatchArm, Program, Statement, Stmt, Type,
     UnaryOperator, VariableDefinition, WhileLoop,
 };
 use crate::error::{DefError, DefResult};
@@ -39,10 +39,10 @@ use values::{
     apply_assignment_operator, call_float_method, call_integer_method, call_string_method,
     coerce_assignment, coerce_value_to_type, default_value_for_type, evaluate_boolean_binary,
     evaluate_numeric_binary, evaluate_numeric_comparison, evaluate_unary, is_valid_tuple_value,
-    pattern_matches, printable_value,
+    describe_value, pattern_matches, printable_value, values_equal,
 };
 
-pub(crate) use values::resolve_import_path;
+pub(crate) use values::{resolve_import_path, undefined_identifier_message};
 
 pub(super) struct ScopeFrame {
     pub(super) vars: HashMap<String, Value>,
@@ -72,6 +72,7 @@ pub struct Interpreter {
     pub(crate) dry_run: bool,
     params: HashMap<String, String>,
     file_states: HashMap<String, FileState>,
+    dry_run_skipped: Vec<String>,
 }
 
 impl Default for Interpreter {
@@ -86,6 +87,7 @@ impl Default for Interpreter {
             dry_run: false,
             params: HashMap::new(),
             file_states: HashMap::new(),
+            dry_run_skipped: Vec::new(),
         }
     }
 }
@@ -133,12 +135,12 @@ impl Interpreter {
     }
 
     pub fn interpret(&mut self, program: &Program) -> DefResult<Value> {
-        let mut last_value = Value::Nil;
+        let mut last_value = Value::Null;
         let mut scopes = Vec::new();
 
         for stmt in &program.statements {
             last_value = self
-                .execute_statement(&stmt.inner, &mut scopes)
+                .execute_statement_tolerant(&stmt.inner, &mut scopes, false)
                 .map_err(|e| match e {
                     DefError::LoopBreak => {
                         DefError::Runtime("break() called outside of a loop".to_string())
@@ -162,15 +164,15 @@ impl Interpreter {
         match statement {
             Statement::VariableDefinition(variable) => {
                 self.define_variable(variable, scopes)?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             Statement::ImportDefinition(import) => {
                 self.define_import(import)?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             Statement::EnvVarsLoad(load) => {
                 self.load_env_vars(load)?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             Statement::Assignment(assignment) => {
                 self.assign_variable(
@@ -179,7 +181,7 @@ impl Interpreter {
                     &assignment.expression,
                     scopes,
                 )?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             Statement::ForLoop(for_loop) => self.execute_for_loop(for_loop, scopes),
             Statement::WhileLoop(while_loop) => self.execute_while_loop(while_loop, scopes),
@@ -187,7 +189,7 @@ impl Interpreter {
             Statement::FunctionDefinition(function) => {
                 self.functions
                     .insert(function.name.clone(), function.clone());
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             Statement::Expression(expression) => self.evaluate_expression(expression, scopes),
         }
@@ -311,6 +313,9 @@ impl Interpreter {
         operator: AssignmentOperator,
         value: Value,
     ) -> DefResult<Value> {
+        if matches!(current, Value::Unknown(_)) && operator != AssignmentOperator::Assign {
+            return Err(DefError::DryRunUnknown(format!("'{name}'")));
+        }
         apply_assignment_operator(name, current, operator, value)
     }
 
@@ -326,12 +331,12 @@ impl Interpreter {
             ));
         };
 
-        let mut last_value = Value::Nil;
+        let mut last_value = Value::Null;
 
         'outer: for item in items {
             scopes.push(ScopeFrame::with_vars(HashMap::from([(for_loop.variable.clone(), item)])));
             for stmt in &for_loop.body {
-                match self.execute_statement(&stmt.inner, scopes) {
+                match self.execute_statement_tolerant(&stmt.inner, scopes, false) {
                     Ok(v) => last_value = v,
                     Err(DefError::LoopBreak) => {
                         scopes.pop();
@@ -355,7 +360,7 @@ impl Interpreter {
         while_loop: &WhileLoop,
         scopes: &mut ScopeStack,
     ) -> DefResult<Value> {
-        let mut last_value = Value::Nil;
+        let mut last_value = Value::Null;
 
         loop {
             let condition = self.evaluate_expression(&while_loop.condition, scopes)?;
@@ -371,7 +376,7 @@ impl Interpreter {
             scopes.push(ScopeFrame::new());
             let mut break_loop = false;
             for stmt in &while_loop.body {
-                match self.execute_statement(&stmt.inner, scopes) {
+                match self.execute_statement_tolerant(&stmt.inner, scopes, false) {
                     Ok(v) => last_value = v,
                     Err(DefError::LoopBreak) => {
                         break_loop = true;
@@ -416,14 +421,77 @@ impl Interpreter {
 
     fn execute_block(&mut self, body: &[Stmt], scopes: &mut ScopeStack) -> DefResult<Value> {
         scopes.push(ScopeFrame::new());
-        let mut last_value = Value::Nil;
-
-        for stmt in body {
-            last_value = self.execute_statement(&stmt.inner, scopes)?;
-        }
-
+        let result = self.execute_body(body, scopes);
         scopes.pop();
+        result
+    }
+
+    /// Runs a block or function body. The value of the last statement is the
+    /// body's value, so under dry-run an unknown last statement keeps
+    /// propagating (the caller can't use a value we don't have), while earlier
+    /// unknown statements are skipped.
+    pub(super) fn execute_body(&mut self, body: &[Stmt], scopes: &mut ScopeStack) -> DefResult<Value> {
+        let mut last_value = Value::Null;
+        for (index, stmt) in body.iter().enumerate() {
+            let propagate_unknown = index + 1 == body.len();
+            last_value = self.execute_statement_tolerant(&stmt.inner, scopes, propagate_unknown)?;
+        }
         Ok(last_value)
+    }
+
+    /// `execute_statement`, plus dry-run tolerance: when a statement depends on
+    /// a live HTTP response that `def check` did not execute
+    /// (`DefError::DryRunUnknown`), the statement is skipped instead of failing
+    /// the check. A skipped `def` still declares its variable with the type's
+    /// default value, so later statements don't report it as undefined.
+    pub(super) fn execute_statement_tolerant(
+        &mut self,
+        statement: &Statement,
+        scopes: &mut ScopeStack,
+        propagate_unknown: bool,
+    ) -> DefResult<Value> {
+        match self.execute_statement(statement, scopes) {
+            Err(DefError::DryRunUnknown(what)) if self.dry_run && !propagate_unknown => {
+                if let Statement::VariableDefinition(variable) = statement {
+                    let unknown = Value::Unknown(variable.type_annotation.clone());
+                    if let Some(frame) = scopes.last_mut() {
+                        frame.vars.insert(variable.name.clone(), unknown);
+                    } else {
+                        self.variables.insert(variable.name.clone(), unknown);
+                    }
+                }
+                // Anything the skipped statement would have changed now holds
+                // a stale value: mark it unknown so it isn't asserted on.
+                let mut mutated = Vec::new();
+                collect_mutated_variables(statement, &mut mutated);
+                for name in mutated {
+                    self.mark_unknown(&name, scopes);
+                }
+                self.dry_run_skipped.push(what);
+                Ok(Value::Null)
+            }
+            result => result,
+        }
+    }
+
+    fn mark_unknown(&mut self, name: &str, scopes: &mut ScopeStack) {
+        let slot = match scopes.iter_mut().rev().find_map(|frame| frame.vars.get_mut(name)) {
+            Some(slot) => slot,
+            None => match self.variables.get_mut(name) {
+                Some(slot) => slot,
+                None => return, // declared inside the skipped statement: gone
+            },
+        };
+        if let Some(type_annotation) = slot.value_type() {
+            *slot = Value::Unknown(type_annotation);
+        }
+    }
+
+    /// Statements `def check` skipped because they read data from a request it
+    /// did not execute. Reported by the CLI so users know what was not verified.
+    pub fn dry_run_skipped(&self) -> usize {
+        self.dry_run_skipped.len()
+            + self.imports.values().map(Interpreter::dry_run_skipped).sum::<usize>()
     }
 
     fn define_import(&mut self, import: &ImportDefinition) -> DefResult<()> {
@@ -438,6 +506,10 @@ impl Interpreter {
         let program = Parser::new(tokens)
             .parse_program()
             .map_err(|e| e.in_file(&path_str))?;
+        if self.dry_run {
+            // `def check` statically resolves imported modules too.
+            crate::resolver::resolve_program(&program).map_err(|e| e.in_file(&path_str))?;
+        }
         let base_dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
         let mut module = Interpreter::with_base_dir(base_dir)
             .with_source_file(path_str)
@@ -498,7 +570,21 @@ impl Interpreter {
             Expression::Integer(value) => Ok(Value::Integer(*value)),
             Expression::Float(value) => Ok(Value::Float(*value)),
             Expression::String(value) => Ok(Value::String(value.clone())),
+            Expression::Interpolated(parts) => {
+                let mut output = String::new();
+                for part in parts {
+                    match part {
+                        InterpolatedPart::Literal(text) => output.push_str(text),
+                        InterpolatedPart::Expression(expression) => {
+                            let value = self.evaluate_expression(expression, scopes)?;
+                            output.push_str(&printable_value(&value));
+                        }
+                    }
+                }
+                Ok(Value::String(output))
+            }
             Expression::Boolean(value) => Ok(Value::Boolean(*value)),
+            Expression::Null => Ok(Value::Null),
             Expression::Array(items) => {
                 let mut values = Vec::with_capacity(items.len());
                 for item in items {
@@ -546,19 +632,28 @@ impl Interpreter {
                 {
                     return match value {
                         Value::Request(_) => Ok(Value::RequestHandle(name.clone())),
+                        Value::Unknown(_) => Err(DefError::DryRunUnknown(format!("'{name}'"))),
                         value => Ok(value.clone()),
                     };
                 }
 
-                Err(DefError::Runtime(format!("undefined identifier '{name}'")))
+                Err(DefError::Runtime(undefined_identifier_message(name)))
             }
             Expression::Binary {
                 left,
                 operator,
                 right,
             } => {
-                let left = self.evaluate_expression(left, scopes)?;
-                let right = self.evaluate_expression(right, scopes)?;
+                // Evaluate both sides before propagating an unknown (dry-run)
+                // left operand, so a real error on the right (an undefined
+                // name, a bad call) is still reported by `def check`.
+                let left = self.evaluate_expression(left, scopes);
+                let right = self.evaluate_expression(right, scopes);
+                let (left, right) = match (left, right) {
+                    (Ok(left), Ok(right)) => (left, right),
+                    (Err(DefError::DryRunUnknown(_)), Err(error)) => return Err(error),
+                    (Err(error), _) | (_, Err(error)) => return Err(error),
+                };
                 self.evaluate_binary(left, *operator, right)
             }
             Expression::Unary {
@@ -637,7 +732,8 @@ impl Interpreter {
 
         let object = self.evaluate_expression(object, scopes)?;
         Err(DefError::Runtime(format!(
-            "undefined member '{object:?}.{member}'"
+            "undefined member '{member}' on {}",
+            describe_value(&object)
         )))
     }
 
@@ -651,6 +747,10 @@ impl Interpreter {
             .ok_or_else(|| {
                 DefError::Runtime(format!("undefined imported member '{object}.{member}'"))
             })
+            .and_then(|value| match value {
+                Value::Unknown(_) => Err(DefError::DryRunUnknown(format!("'{object}.{member}'"))),
+                value => Ok(value),
+            })
     }
 
     fn call_response_expect(
@@ -660,6 +760,9 @@ impl Interpreter {
         scopes: &mut ScopeStack,
     ) -> DefResult<Value> {
         let response = match &object {
+            Value::Response(r) if r.stub => {
+                return Err(DefError::DryRunUnknown("response.expect()".to_string()))
+            }
             Value::Response(r) => r,
             _ => {
                 return Err(DefError::Runtime(
@@ -761,6 +864,12 @@ impl Interpreter {
         }
 
         if let Expression::Identifier(object_name) = object {
+            if matches!(
+                get_scoped_variable(scopes, object_name).or_else(|| self.variables.get(object_name)),
+                Some(Value::Unknown(_))
+            ) {
+                return Err(DefError::DryRunUnknown(format!("'{object_name}'")));
+            }
             if name == "push" {
                 if is_scoped_const(scopes, object_name) || self.const_vars.contains(object_name) {
                     return Err(DefError::Runtime(format!(
@@ -860,18 +969,6 @@ impl Interpreter {
         name: &str,
         args: Vec<Value>,
     ) -> DefResult<Value> {
-        if self.dry_run && name == "do" {
-            return Ok(Value::Response(crate::value::ResponseValue {
-                status: 200,
-                body: String::new(),
-                headers: vec![],
-                duration_ms: 0,
-                method: String::new(),
-                url: String::new(),
-                namespaces: Vec::new(),
-            }));
-        }
-
         match object {
             Value::RequestHandle(request_name) => {
                 let base_dir = self.base_dir.clone();
@@ -885,7 +982,7 @@ impl Interpreter {
                     )));
                 };
 
-                let result = apply_request_method(request, name, args, &base_dir)?;
+                let result = apply_request_method(request, name, args, &base_dir, self.dry_run)?;
                 Ok(match result {
                     RequestMethodResult::Request => Value::RequestHandle(request_name),
                     RequestMethodResult::Value(value) => value,
@@ -893,7 +990,7 @@ impl Interpreter {
             }
             Value::Request(mut request) => {
                 let base_dir = self.base_dir.clone();
-                let result = apply_request_method(&mut request, name, args, &base_dir)?;
+                let result = apply_request_method(&mut request, name, args, &base_dir, self.dry_run)?;
                 Ok(match result {
                     RequestMethodResult::Request => Value::Request(request),
                     RequestMethodResult::Value(value) => value,
@@ -964,7 +1061,7 @@ impl Interpreter {
                 let mut fv = self.get_file_value(scopes, var_name)?;
                 fv.path = Some(path);
                 self.set_file_value(scopes, var_name, fv)?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             "open" => {
                 if !args.is_empty() {
@@ -1034,7 +1131,7 @@ impl Interpreter {
                 let mut updated = fv;
                 updated.is_open = true;
                 self.set_file_value(scopes, var_name, updated)?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             "eof" => {
                 if !args.is_empty() {
@@ -1132,9 +1229,9 @@ impl Interpreter {
                         w.write_all(content.as_bytes()).map_err(|e| {
                             DefError::Runtime(format!("file.write error: {e}"))
                         })?;
-                        Ok(Value::Nil)
+                        Ok(Value::Null)
                     }
-                    FileState::DryRunStub => Ok(Value::Nil),
+                    FileState::DryRunStub => Ok(Value::Null),
                     _ => Err(DefError::Runtime(
                         "file.write is only available for files opened in WRITE or APPEND mode"
                             .to_string(),
@@ -1156,9 +1253,9 @@ impl Interpreter {
                         w.flush().map_err(|e| {
                             DefError::Runtime(format!("file.flush error: {e}"))
                         })?;
-                        Ok(Value::Nil)
+                        Ok(Value::Null)
                     }
-                    FileState::DryRunStub => Ok(Value::Nil),
+                    FileState::DryRunStub => Ok(Value::Null),
                     _ => Err(DefError::Runtime(
                         "file.flush is only available for files opened in WRITE or APPEND mode"
                             .to_string(),
@@ -1186,7 +1283,7 @@ impl Interpreter {
                 let mut fv = self.get_file_value(scopes, var_name)?;
                 fv.is_open = false;
                 self.set_file_value(scopes, var_name, fv)?;
-                Ok(Value::Nil)
+                Ok(Value::Null)
             }
             _ => Err(DefError::Runtime(format!(
                 "undefined file method '{method}'"
@@ -1244,7 +1341,7 @@ impl Interpreter {
         let mut response = self.get_response_value(scopes, var_name)?;
         apply_response_xml_ns(&mut response, args)?;
         self.set_response_value(scopes, var_name, response)?;
-        Ok(Value::Nil)
+        Ok(Value::Null)
     }
 
     fn call_datetime_setter_on_scoped_variable(
@@ -1317,7 +1414,8 @@ impl Interpreter {
         }
 
         Err(DefError::Runtime(format!(
-            "match expression did not match value {value:?}"
+            "match expression did not match value {} (add a `_ => ...` arm as a fallback)",
+            describe_value(&value)
         )))
     }
 
@@ -1328,10 +1426,10 @@ impl Interpreter {
         right: Value,
     ) -> DefResult<Value> {
         if operator == BinaryOperator::Equal {
-            return Ok(Value::Boolean(left == right));
+            return Ok(Value::Boolean(values_equal(&left, &right)));
         }
         if operator == BinaryOperator::NotEqual {
-            return Ok(Value::Boolean(left != right));
+            return Ok(Value::Boolean(!values_equal(&left, &right)));
         }
         if matches!(operator, BinaryOperator::And | BinaryOperator::Or) {
             return evaluate_boolean_binary(left, operator, right);
@@ -1347,6 +1445,36 @@ impl Interpreter {
         }
 
         evaluate_numeric_binary(left, operator, right)
+    }
+}
+
+/// Variables a statement may change: assignment targets and receivers of
+/// method-call statements (`items.push(x)`, `now.year(2026)`), searched
+/// recursively through `if`, `for` and `while` bodies.
+fn collect_mutated_variables(statement: &Statement, out: &mut Vec<String>) {
+    let body = |stmts: &[Stmt], out: &mut Vec<String>| {
+        for stmt in stmts {
+            collect_mutated_variables(&stmt.inner, out);
+        }
+    };
+    match statement {
+        Statement::Assignment(assignment) => {
+            if let AssignmentTarget::Identifier(name) = &assignment.target {
+                out.push(name.clone());
+            }
+        }
+        Statement::Expression(Expression::MemberFunctionCall { object, .. }) => {
+            if let Expression::Identifier(name) = object.as_ref() {
+                out.push(name.clone());
+            }
+        }
+        Statement::IfStatement(if_statement) => {
+            body(&if_statement.then_body, out);
+            body(&if_statement.else_body, out);
+        }
+        Statement::ForLoop(for_loop) => body(&for_loop.body, out),
+        Statement::WhileLoop(while_loop) => body(&while_loop.body, out),
+        _ => {}
     }
 }
 

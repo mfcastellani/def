@@ -16,8 +16,5 @@ message = match status (
   _ => "unexpected"
 )
 
-print("status:  {{status}}")
-print("message: {{message}}")
-
-assert(message == "ok")
+assert(message == "ok", "status {{status}} should match \"ok\", got \"{{message}}\"")
 print("all assertions passed")

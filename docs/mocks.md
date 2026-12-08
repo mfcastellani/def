@@ -53,7 +53,7 @@ assert(health.ok())
 | `.reply(status, body)`   | Set status code and inline body string                    |
 | `.fail(status)`          | Same as `.reply(status)` — semantic alias for error cases |
 | `.fail(status, body)`    | Same as `.reply(status, body)`                            |
-| `.header("Name", "val")` | Add a response header inline                              |
+| `.header("Name", val)` or `.header(tuple("Name", val))` | Add a response header inline; `val` may be a string, integer, float or boolean |
 | `.headers_from("file")`  | Load response headers from a `.hdef` file                 |
 | `.body_from("file")`     | Load response body from a `.jdef` or `.tdef` file         |
 | `.with_var(identifier)`  | Register a template variable for file templates           |
@@ -110,4 +110,4 @@ assert(res.header("Content-Type") == "application/json")
 - Matched by HTTP method (case-insensitive) + URL (exact string)
 - If a mock matches but has no `.reply()` or `.fail()` configured → runtime error
 - If no mock matches → the real HTTP request is made
-- In dry-run (`check`) mode → mocks are skipped; a stub 200 is returned
+- In dry-run (`def check`) mode → mocks are used exactly as in `def run` (their `.delay()` is skipped), so assertions on mocked responses are checked offline. See [CLI Reference](cli.md#check).

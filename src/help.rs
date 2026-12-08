@@ -21,10 +21,11 @@ pub fn print_help() {
     text("Usage: def <command> [file]");
     println!();
     text("Commands:");
-    text("  run   <file>   Execute a .def script");
-    text("  check <file>   Validate without executing HTTP calls (dry-run)");
-    text("  fmt   <file>   Format a .def script (not yet implemented)");
-    text("  help  [topic]  Show language help topics");
+    text("  run    <file>  Execute a .def script");
+    text("  check  <file>  Validate without hitting the network (dry-run)");
+    text("  server <file>  Start a local HTTP mock server from a .def file");
+    text("  lsp            Start the language server (used by editor extensions)");
+    text("  help   [topic] Show language help topics");
     println!();
     text("Options:");
     text("  --version   Print the version number");
@@ -52,6 +53,7 @@ pub fn print_help() {
     text("  integer        Integer numbers and arithmetic operators");
     text("  match          Pattern matching against literal values");
     text("  mock           Intercept HTTP requests with pre-configured responses");
+    text("  null           The no-value literal; JSON null, comparisons, match");
     text("  query_string   URL query parameters inline or from .qdef template files");
     text("  request        Build and execute HTTP requests with a fluent API");
     text("  form           Submit HTML forms with .form_from() and .fdef files");
@@ -104,6 +106,7 @@ pub fn print_topic(topic: &str) {
         "integer" => print_integer(),
         "match" => print_match(),
         "mock" => print_mock(),
+        "null" | "nil" => print_null(),
         "query_string" | "qdef" => print_query_string(),
         "request" => print_request(),
         "response" => print_response(),
@@ -154,7 +157,7 @@ fn print_about() {
     text("  · Template files for headers (.hdef), query strings (.qdef),");
     text("    JSON bodies (.jdef), and text bodies (.tdef)");
     text("  · Environment variable loading from .edef files");
-    text("  · String interpolation in print() with {{expression}} placeholders");
+    text("  · String interpolation with {{expression}} placeholders in any string literal");
     section("INSTALL");
     text("  cargo install deflang");
     section("SOURCE");
@@ -166,27 +169,33 @@ fn print_about() {
 // ── topics ────────────────────────────────────────────────────────────────────
 
 fn print_check() {
-    text("CHECK  (--check)");
+    text("CHECK  (def check)");
     section("DESCRIPTION");
-    text("  Dry-run mode: executes the full script without making real HTTP requests.");
-    text("  Catches syntax errors, undefined variables, unknown methods, wrong argument");
-    text("  counts, and type errors. HTTP calls return a stub 200 response. print() and");
-    text("  delay() are suppressed. Imports are loaded and validated recursively.");
+    text("  Dry-run mode: executes the full script without touching the network.");
+    text("  Each .do() is answered offline: by a matching mock, else by a saved snapshot");
+    text("  (when the request uses .snapshot() or .mock_with_snapshot()), else the");
+    text("  response is unknown and statements that read it are skipped (and counted).");
+    text("  print() output and delay() pauses are suppressed; their arguments are still");
+    text("  checked. Imports are loaded and validated recursively.");
     text("  Exits with code 0 on success, 1 on error.");
     section("SYNTAX");
     text("  def check <file.def>");
     section("WHAT IS CAUGHT");
     text("  Lexer/parser errors   Syntax problems, invalid tokens");
-    text("  Undefined variables   References to variables that were never declared");
+    text("  Undefined variables   References to variables that were never declared,");
+    text("                        in every branch, loop and function (even unexecuted)");
+    text("  Undefined functions   Calls to functions that are not defined");
     text("  Unknown methods       Calling methods that do not exist on a value");
     text("  Wrong argument count  Calling functions with the wrong number of arguments");
     text("  Type errors           Assigning incompatible types");
+    text("  Mocked responses      Assertions on responses from mocks or saved snapshots");
     section("WHAT IS NOT CAUGHT");
-    text("  HTTP response values  Assertions on response status, body, or headers");
+    text("  Live responses        Statements reading a live response are skipped");
     text("  Network errors        Connection failures or timeouts");
     section("EXAMPLE");
     text("  def check workflow.def");
     text("  # workflow.def: syntax ok");
+    text("  # note: 2 statements not verified — they read live HTTP responses ...");
     println!();
     text("  def check broken.def");
     text("  # runtime error: unknown request method 'retry' at line 5 in 'broken.def'");
@@ -260,6 +269,7 @@ fn print_range() {
     section("ERRORS");
     text("  · start > end          → runtime error: range start (...) must not be greater than end");
     text("  · non-integer bounds   → runtime error: range bounds must be integers");
+    text("  · more than 10,000,000 elements → runtime error (use while do instead)");
     text("  · wrong argument form  → runtime error: range expects a range expression like range(1..5)");
 }
 
@@ -269,8 +279,12 @@ fn print_assert() {
     text("  Evaluates a boolean expression and aborts execution with an error if the");
     text("  result is false. Use assert to validate API responses and intermediate state.");
     text("  A failed assertion prints 'runtime error: assertion failed' and exits.");
+    text("  An optional second argument adds a message to the failure:");
+    text("  'runtime error: assertion failed: <message>'. The message is a string");
+    text("  (with {{expression}} interpolation) evaluated only when the check fails.");
     section("SYNTAX");
     text("  assert(boolean_expression)");
+    text("  assert(boolean_expression, \"message\")");
     section("EXAMPLE");
     text("  assert(1 + 2 == 3)");
     text("  assert(true)");
@@ -284,6 +298,8 @@ fn print_assert() {
     text("  assert(res.ok())");
     text("  assert(res.status() == 200)");
     text("  assert(res.body_contains(\"headers\"))");
+    println!();
+    text("  assert(res.status() == 200, \"GET /get returned {{res.describe_status()}}\")");
 }
 
 fn print_body() {
@@ -562,14 +578,15 @@ fn print_float() {
     text("  +    Addition");
     text("  -    Subtraction");
     text("  *    Multiplication");
-    text("  /    Division");
+    text("  /    Division (by zero is a runtime error)");
     text("  %    Modulo");
     text("  +=   Add and assign");
     text("  -=   Subtract and assign");
     section("METHODS");
     text("  random(min, max)   Return a random float in [min, max] (inclusive)");
     text("                     Arguments may be float or integer.");
-    text("  to_string()        Convert the float to its string representation");
+    text("  to_string()        Convert the float to its string representation (10.0 → \"10.0\")");
+    text("  to_integer()       Truncate toward zero to an integer (3.9 → 3, -3.9 → -3)");
     section("EXAMPLE");
     text("  def price as float(19.99)");
     text("  def tax   as float(0.1)");
@@ -646,7 +663,9 @@ fn print_function() {
 fn print_headers() {
     text("HEADERS  (alias: hdef)");
     section("DESCRIPTION");
-    text("  Set request headers inline using tuples, or load them from a .hdef file.");
+    text("  Set request headers inline, as .header(name, value) or");
+    text("  .header(tuple(name, value)), or load them from a .hdef file. Values may be");
+    text("  string, integer, float or boolean. The same two forms work on mocks.");
     text("  Headers are case-insensitive. If the same header appears more than once,");
     text("  the last value wins — so a .header() call after .headers_from() overrides");
     text("  the file value for that specific header.");
@@ -748,8 +767,10 @@ fn print_integer() {
     text("  %    Modulo");
     text("  +=   Add and assign");
     text("  -=   Subtract and assign");
+    text("  Overflow (result outside the 64-bit range) and division or modulo by zero");
+    text("  are runtime errors. Use (a / b).to_integer() for a truncated integer result.");
     section("COMPARISON");
-    text("  ==   Equal          !=   Not equal");
+    text("  ==   Equal          !=   Not equal   (1 == 1.0 is true: numbers compare by value)");
     text("  >    Greater than   <    Less than");
     text("  >=   Greater or equal   <=   Less or equal");
     section("METHODS");
@@ -832,7 +853,8 @@ fn print_mock() {
     text("  requests without making real network calls. Mocks are matched by HTTP method");
     text("  (case-insensitive) and exact URL string. Unmatched requests fall through to");
     text("  the real network.");
-    text("  In dry-run (check) mode, mocks are skipped and a stub 200 is returned as usual.");
+    text("  In dry-run (check) mode, mocks answer requests as usual (without .delay()),");
+    text("  so assertions on mocked responses are checked offline.");
     section("SYNTAX");
     text("  mock(METHOD, url)               Create a mock for the given method and URL");
     println!();
@@ -844,6 +866,7 @@ fn print_mock() {
     println!();
     text("  RESPONSE HEADERS");
     text("    .header(\"Name\", \"value\")      Add a response header inline");
+    text("    .header(tuple(\"Name\", value)) Same, tuple form");
     text("    .headers_from(\"file.hdef\")    Load response headers from a .hdef file");
     println!();
     text("  BODY FROM FILE");
@@ -921,9 +944,10 @@ fn print_mock() {
 fn print_query_string() {
     text("QUERY_STRING  (alias: qdef)");
     section("DESCRIPTION");
-    text("  Appends URL query parameters to a request inline using tuples, or loads");
-    text("  them from a .qdef file. If the same parameter name appears more than once,");
-    text("  the last value wins.");
+    text("  Appends URL query parameters to a request inline, as .query_string(k, v)");
+    text("  or .query_string(tuple(k, v)), or loads them from a .qdef file. Values");
+    text("  may be string, integer, float or boolean. If the same parameter name");
+    text("  appears more than once, the last value wins.");
     section(".QDEF FORMAT");
     text("  One 'name: value' per line. // and # lines are comments.");
     text("  {{variable}} placeholders are substituted via with_var(). Unresolved");
@@ -971,9 +995,11 @@ fn print_request() {
     text("  Supports GET, POST, PUT, PATCH, DELETE, and any other HTTP method.");
     section("BUILDER METHODS");
     text("  .path(url)                       Set the request URL");
-    text("  .header(tuple(name, value))      Add or replace a request header");
+    text("  .header(name, value)             Add or replace a request header");
+    text("  .header(tuple(name, value))      Same, tuple form");
     text("  .headers_from(path)              Load headers from a .hdef file");
-    text("  .query_string(tuple(k, v))       Append a query parameter");
+    text("  .query_string(k, v)              Append a query parameter");
+    text("  .query_string(tuple(k, v))       Same, tuple form");
     text("  .query_string_from(path)         Load query params from a .qdef file");
     text("  .body_from(path)                 Load body; infers Content-Type from .jdef/.tdef");
     text("  .type(JSON)                      Override Content-Type: application/json");
@@ -1197,7 +1223,8 @@ fn print_string() {
     section("DESCRIPTION");
     text("  UTF-8 text values. String concatenation uses the concat() builtin.");
     text("  There are no string arithmetic operators.");
-    text("  String literals inside print() support {{expression}} interpolation.");
+    text("  Every string literal supports {{expression}} interpolation, e.g.");
+    text("  \"{{base}}/users/{{id}}\". Write \\{{ for a literal {{.");
     section("SYNTAX");
     text("  def name as string(\"Marcelo\")");
     text("  def name as string()              // defaults to empty string \"\"");
@@ -1231,6 +1258,7 @@ fn print_string() {
     println!();
     text("  print(full)                   // Marcelo Castellani");
     text("  print(\"Hello, {{full}}!\")       // Hello, Marcelo Castellani!");
+    text("  def hello as string(\"Hi {{first}}\")   // works outside print() too");
     println!();
     text("  assert(full == \"Marcelo Castellani\")");
     text("  assert(full != \"\")");
@@ -1268,7 +1296,7 @@ fn print_json() {
     text("  JSON integer  →  integer");
     text("  JSON float    →  float");
     text("  JSON boolean  →  boolean");
-    text("  JSON null     →  nil");
+    text("  JSON null     →  null   (compare with == null; distinct from a missing path)");
     text("  JSON object   →  string (compact JSON representation)");
     text("  JSON array    →  string (compact JSON representation)");
     section("ERRORS");
@@ -1330,7 +1358,7 @@ fn print_xml() {
     text("  xml_all / xml_attr_all   →  array of string");
     text("  xml_exists               →  boolean");
     text("  xml_count                →  integer");
-    text("  xml_ns                   →  nil (side-effecting builder call)");
+    text("  xml_ns                   →  null (side-effecting builder call)");
     section("NAMESPACES");
     text("  xml_ns(prefix, uri) must be called directly on a named response variable,");
     text("  as its own statement — it mutates that variable's namespace registry in");
@@ -1587,7 +1615,8 @@ fn print_snapshot() {
     println!();
     text("  Subsequent runs skip the snapshot because the slug already exists.");
     section("NOTES");
-    text("  .snapshot() has no effect in dry-run mode (def check).");
+    text("  In dry-run mode (def check) nothing is written; an existing snapshot is");
+    text("  replayed as the response so assertions on it are checked offline.");
     text("  Place it anywhere in the builder chain before .do().");
     section("MOCK WITH SNAPSHOT");
     text("  .mock_with_snapshot() uses the same snapshot files as .snapshot():");
@@ -1688,6 +1717,29 @@ fn print_const() {
     text("  def help array     array type and methods");
     text("  def help tuple     tuple type and methods");
     text("  def help datetime  datetime type and methods");
+}
+
+fn print_null() {
+    text("NULL");
+    section("DESCRIPTION");
+    text("  null is the no-value literal. A JSON null read with res.json(...) is null,");
+    text("  which is different from a missing path (json() errors, json_exists() is");
+    text("  false). null is only equal to null. Typed variables can't hold null:");
+    text("  compare with == null before storing a value that may be null.");
+    text("  Earlier versions printed this value as nil; nil is not a keyword.");
+    section("SYNTAX");
+    text("  value == null");
+    text("  value != null");
+    text("  match value ( null => ..., _ => ... )");
+    section("EXAMPLE");
+    text("  // {\"id\": 1, \"deleted_at\": null}");
+    text("  assert(res.json(\"$.deleted_at\") == null)");
+    text("  assert(res.json(\"$.id\") != null)");
+    println!();
+    text("  def state as string(match res.json(\"$.deleted_at\") (");
+    text("    null => \"active\",");
+    text("    _    => \"deleted\"");
+    text("  ))");
 }
 
 fn print_tuple() {

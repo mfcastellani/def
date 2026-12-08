@@ -2,6 +2,11 @@
 // assert(expr) aborts execution with "assertion failed" if the expression
 // evaluates to false. Use it to verify expected conditions at any point in a
 // script — after a calculation, after an HTTP call, or between workflow steps.
+//
+// assert(expr, "message") adds your own message to the failure:
+//   runtime error: assertion failed: <message> at line N in 'file.def'
+// The message is any string and supports {{expression}} interpolation, so it
+// can show the actual value. It is only evaluated when the assertion fails.
 
 def ok as boolean(true)
 
@@ -30,7 +35,18 @@ assert(true or false)
 assert(false or true)
 assert((false or false) == false)
 
+// custom messages — show what was expected and what was received
+def total as integer(sum(20, 22))
+assert(total == 42, "sum(20, 22) should be 42, got {{total}}")
+
+def roles as array("admin", "user")
+assert(roles.len() == 2, "expected 2 roles, got {{roles.len()}}: {{roles}}")
+
 // Uncommenting this will stop the script with "assertion failed".
 // assert(10 > 12)
+
+// Uncommenting this will stop the script with
+// "assertion failed: total should be over 100, got 42".
+// assert(total > 100, "total should be over 100, got {{total}}")
 
 print("all assertions passed")

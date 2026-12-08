@@ -35,6 +35,7 @@
       "begin": "\"\"\"",
       "end": "\"\"\"",
       "patterns": [
+        { "name": "constant.character.escape.def", "match": "\\\\\\{" },
         { "include": "#interpolation" }
       ]
     },
@@ -43,7 +44,7 @@
       "begin": "\"",
       "end": "\"",
       "patterns": [
-        { "name": "constant.character.escape.def", "match": "\\\\[nrt\\\\\"]" },
+        { "name": "constant.character.escape.def", "match": "\\\\[nrt\\\\\"{]" },
         { "include": "#interpolation" }
       ]
     },
@@ -80,8 +81,10 @@
     },
 
     "boolean-literals": {
-      "name": "constant.language.boolean.def",
-      "match": "\\b(true|false)\\b"
+      "patterns": [
+        { "name": "constant.language.boolean.def", "match": "\\b(true|false)\\b" },
+        { "name": "constant.language.null.def", "match": "\\bnull\\b" }
+      ]
     },
 
     "storage-types": {

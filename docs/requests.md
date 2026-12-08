@@ -22,9 +22,9 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | Method                         | Description                                                            |
 |--------------------------------|------------------------------------------------------------------------|
 | `.path(url)`                   | Set the request URL                                                    |
-| `.header(tuple(name, value))`  | Add or replace a request header                                        |
+| `.header(name, value)` or `.header(tuple(name, value))` | Add or replace a request header      |
 | `.headers_from(path)`          | Load headers from a `.hdef` file                                       |
-| `.query_string(tuple(k, v))`   | Append a query parameter                                               |
+| `.query_string(k, v)` or `.query_string(tuple(k, v))` | Append a query parameter               |
 | `.query_string_from(path)`     | Load query params from a `.qdef` file                                  |
 | `.body_from(path)`             | Load body from a `.jdef`, `.tdef`, or `.xdef` file; infers `Content-Type` automatically |
 | `.form_from(path)`             | Load form fields from a `.fdef` file; sets `Content-Type: application/x-www-form-urlencoded` |
@@ -68,7 +68,7 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `xml_attr_all(path, attr)` | `array` | attribute value of every element matching the XML path (`""` where absent) |
 | `xml_exists(path)`      | `boolean`  | true when the XML path exists in the body         |
 | `xml_count(path)`       | `integer`  | number of elements matching the XML path          |
-| `xml_ns(prefix, uri)`   | `nil`      | registers a namespace prefix for `prefix:tag` path segments; named-variable receiver only |
+| `xml_ns(prefix, uri)`   | `null`     | registers a namespace prefix for `prefix:tag` path segments; named-variable receiver only |
 | `expect(predicate)`     | `response` | assert a condition; returns self for chaining     |
 | `inspect()`             | `response` | print response details to stdout; returns self    |
 | `assert_snapshot()`     | `response` | assert the response structure matches the saved snapshot; returns self |
@@ -80,10 +80,12 @@ Inline:
 ```def
 request(GET)
   .path("https://httpbingo.org/headers")
-  .header(tuple("Accept", "application/json"))
+  .header("Accept", "application/json")
   .header(tuple("Authorization", "Bearer token"))
   .do()
 ```
+
+`.header(...)` takes either a name and a value, or a single `tuple(name, value)` — both forms work the same here and on mocks. The name must be a string; the value may be a `string`, `integer`, `float` or `boolean`, converted to text (`.header("X-Page", 2)` sends `X-Page: 2`).
 
 From a `.hdef` file with `headers_from(path)`:
 
@@ -112,10 +114,12 @@ Inline:
 ```def
 request(GET)
   .path("https://httpbingo.org/anything")
-  .query_string(tuple("search", "def language"))
-  .query_string(tuple("page", "1"))
+  .query_string("search", "def language")
+  .query_string(tuple("page", 1))
   .do()
 ```
+
+Like `.header(...)`, `.query_string(...)` accepts `(name, value)` or `tuple(name, value)`, and numeric or boolean values are converted to text.
 
 From a `.qdef` file:
 
@@ -209,7 +213,20 @@ The resulting request body: `username=alice&password=secret123&remember_me=true`
 
 ## Template Variables
 
-`with_var(variable)` registers a variable for substitution across `.hdef`, `.qdef`, `.jdef`, `.tdef`, and `.xdef` files. Accepts `string`, `integer`, `float`, and `boolean` — numeric and boolean values are converted to their string representation automatically. Call order does not matter; all registered variables are applied on every template.
+Inline string literals (`.path(...)`, `.header(...)`, `.query_string(...)`, mock bodies) use regular [string interpolation](language.md#interpolation) with the variables in scope — no `with_var` needed:
+
+```def
+def user_id as integer(1)
+
+request(GET)
+  .path("{{base_url}}/users/{{user_id}}")
+  .header(tuple("X-Request-Id", "req-{{user_id}}"))
+  .do()
+```
+
+Template **files** are different: their contents are not DefLang source, so `{{placeholders}}` in them are filled only from variables registered with `with_var(...)`.
+
+`with_var(variable)` registers a variable for substitution across `.hdef`, `.qdef`, `.jdef`, `.tdef`, `.xdef`, and `.fdef` files. Accepts `string`, `integer`, `float`, and `boolean` — numeric and boolean values are converted to their string representation automatically. Call order does not matter; all registered variables are applied on every template.
 
 ```def
 def user_id as integer(1)
@@ -382,7 +399,7 @@ Files written (only those that have content):
 
 The name is derived from the HTTP method and URL — for example `POST https://api.example.com/posts` becomes `post-api-example-com-posts-{timestamp}`.
 
-Place `.snapshot()` anywhere in the builder chain before `.do()`. It has no effect in dry-run mode (`def check`).
+Place `.snapshot()` anywhere in the builder chain before `.do()`. In dry-run mode (`def check`) nothing is written; if a snapshot already exists it is replayed as the response, so assertions on it are checked offline (same for `.mock_with_snapshot()`).
 
 ## Mock with Snapshot
 
@@ -399,6 +416,8 @@ def res as response(
 ```
 
 Because `.snapshot()` and `.mock_with_snapshot()` share the same file format and naming, they are fully interchangeable: running `.snapshot()` on an endpoint and then switching to `.mock_with_snapshot()` will replay the existing snapshot immediately.
+
+This is the recommended way to test against third-party pages you don't control (scraping, public demo APIs): their content can change at any time, which would break assertions for reasons unrelated to your workflow. Record the response once, commit the `snapshots/` files, and every run — including `def check` and CI — sees the same response. Delete the snapshot files to record a fresh one. `examples/html/example_com.def` works this way.
 
 ## Assert Snapshot
 

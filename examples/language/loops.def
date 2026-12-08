@@ -8,8 +8,7 @@ while i <= 5 do (
   i += 1
 )
 
-assert(total == 15)
-print("sum 1..5 = {{total}}")
+assert(total == 15, "sum 1..5 should be 15, got {{total}}")
 
 // --- break(): exit the loop early ---
 
@@ -24,9 +23,8 @@ while n < 100 do (
   )
 )
 
-assert(found)
-assert(n == 7)
-print("found 7 after {{n}} iterations")
+assert(found, "break() should stop the loop once 7 is found")
+assert(n == 7, "loop should stop at 7, stopped at {{n}}")
 
 // --- next(): skip the rest of the current iteration ---
 
@@ -41,8 +39,7 @@ while k < 10 do (
   evens.push(k)
 )
 
-assert(evens.len() == 5)
-print("even numbers: {{evens}}")
+assert(evens == array(2, 4, 6, 8, 10), "next() should skip odd numbers, got {{evens}}")
 
 // --- for loop: iterate over a collection ---
 
@@ -53,8 +50,7 @@ for item in items (
   sum += item
 )
 
-assert(sum == 150)
-print("array sum = {{sum}}")
+assert(sum == 150, "array sum should be 150, got {{sum}}")
 
 // --- break() inside for ---
 
@@ -67,5 +63,6 @@ for item in items (
   )
 )
 
-assert(first_over_25 == 30)
-print("first item over 25 = {{first_over_25}}")
+assert(first_over_25 == 30, "first item over 25 should be 30, got {{first_over_25}}")
+
+print("all loop assertions passed")

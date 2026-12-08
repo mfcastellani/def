@@ -3,7 +3,7 @@ use std::path::Path;
 use crate::error::{DefError, DefResult};
 use crate::value::{MockValue, Value};
 
-use super::http::{read_body_file, read_headers_file, render_template};
+use super::http::{name_value_args, read_body_file, read_headers_file, render_template};
 
 pub(super) fn call_mock_method(
     mut mock: MockValue,
@@ -32,7 +32,7 @@ pub(super) fn call_mock_method(
             Ok(Value::Mock(mock))
         }
         "header" => {
-            let (header_name, value) = mock_header_from_args(args)?;
+            let (header_name, value) = name_value_args("mock.header", args)?;
             set_mock_header(&mut mock.headers, &header_name, &value)?;
             Ok(Value::Mock(mock))
         }
@@ -113,27 +113,6 @@ fn apply_mock_vars_to_headers(headers: &mut [(String, String)], vars: &[(String,
 
 fn apply_mock_vars_to_body(body: &mut String, vars: &[(String, String)]) {
     *body = render_template(body, vars);
-}
-
-fn mock_header_from_args(args: Vec<Value>) -> DefResult<(String, String)> {
-    match args.as_slice() {
-        [Value::Tuple { key, value }] => {
-            let Value::String(value) = value.as_ref() else {
-                return Err(DefError::Runtime(
-                    "mock.header tuple value must be a string".to_string(),
-                ));
-            };
-            Ok((key.clone(), value.clone()))
-        }
-        [Value::String(name), Value::String(value)] => Ok((name.clone(), value.clone())),
-        [_] => Err(DefError::Runtime(
-            "mock.header expects a tuple(\"Name\", \"value\") argument".to_string(),
-        )),
-        _ => Err(DefError::Runtime(format!(
-            "mock.header expects 1 or 2 string arguments, got {}",
-            args.len()
-        ))),
-    }
 }
 
 fn mock_var_from_tuple_arg(args: Vec<Value>) -> DefResult<(String, String)> {

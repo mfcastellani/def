@@ -26,7 +26,7 @@ def res as response(
     .do()
 )
 
-assert(res.ok())
+assert(res.ok(), "SOAP call failed: {{res.describe_status()}}")
 
 // register the namespaces used by the response body — reusable across every
 // xml/xml_all/xml_attr/xml_exists/xml_count call made on `res` afterwards
@@ -38,19 +38,17 @@ def id    as string(res.xml("/soap:Envelope/soap:Body/user:GetUserResponse/user:
 def name  as string(res.xml("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Name"))
 def email as string(res.xml("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Email"))
 
-assert(id == "123")
-assert(name == "Marcelo")
-assert(email == "marcelo@example.com")
+assert(id == "123", "user Id was {{id}}")
+assert(name == "Marcelo", "user Name was {{name}}")
+assert(email == "marcelo@example.com", "user Email was {{email}}")
 
 // attribute access on a namespaced element
 def user_active as string(res.xml_attr("/soap:Envelope/soap:Body/user:GetUserResponse/user:User", "active"))
-assert(user_active == "true")
+assert(user_active == "true", "User active attribute was {{user_active}}")
 
 // existence and count checks work the same way with namespaced paths
 assert(res.xml_exists("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Email"))
 assert(not res.xml_exists("/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Missing"))
 assert(res.xml_count("/soap:Envelope/soap:Body/user:GetUserResponse/user:User") == 1)
 
-print("user:     {{id}} — {{name}} <{{email}}>")
-print("active:   {{user_active}}")
 print("all soap namespace assertions passed")

@@ -1,6 +1,8 @@
 // Request headers
 // Two approaches for attaching headers:
-//   1. Inline: .header(tuple("Name", "Value")) — one call per header, chainable.
+//   1. Inline: .header("Name", value) or .header(tuple("Name", value)) — one
+//      call per header, chainable. Both forms also work on mocks; the value
+//      may be a string, integer, float, or boolean.
 //   2. From file: .headers_from("file.hdef") — loads all headers from a .hdef
 //      file; supports {{variable}} substitution via .with_var().
 //
@@ -11,8 +13,9 @@ def r as request(GET)
 
 def res as response(
   r.path("https://httpbingo.org/headers")
-   .header(tuple("Accept", "application/json"))
+   .header("Accept", "application/json")
    .header(tuple("Authorization", "Bearer token"))
+   .header("X-Retry-Count", 0)
    .do()
 )
 

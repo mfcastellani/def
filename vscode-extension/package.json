@@ -2,7 +2,7 @@
   "name": "deflang",
   "displayName": "DefLang",
   "description": "Syntax highlighting and live diagnostics for DefLang (.def) HTTP workflow scripts",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "mfcastellani",
   "license": "MIT",
   "repository": {

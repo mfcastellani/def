@@ -11,6 +11,7 @@ fn xml_response(body: &str) -> ResponseValue {
         method: String::new(),
         url: String::new(),
         namespaces: Vec::new(),
+        stub: false,
     }
 }
 

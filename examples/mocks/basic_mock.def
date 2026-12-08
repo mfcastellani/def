@@ -21,10 +21,11 @@ def slow_mock as mock(GET, "https://slowserver.example.com/data").delay(100).rep
   "data: slow response"
 )
 
-// Mock with inline header
+// Mock with inline headers — .header("Name", value) or .header(tuple("Name", value))
 def header_mock as mock(GET, "https://api.example.com/ping")
   .header("X-Service", "mock")
-  .header("Cache-Control", "no-cache")
+  .header(tuple("Cache-Control", "no-cache"))
+  .header("X-Version", 2)
   .reply(200, "pong")
 
 // Mock with headers from .hdef file and body from .jdef file
@@ -49,9 +50,8 @@ def res as response(
     .do()
 )
 
-assert(res.ok())
-assert(res.status() == 200)
-assert(res.body_contains("Marcelo"))
+assert(res.status() == 200, "users mock should return 200, got {{res.describe_status()}}")
+assert(res.body_contains("Marcelo"), "users mock body was: {{res.body()}}")
 print("GET users: {{res.describe_status()}}")
 
 // POST request — matched by error_mock
@@ -62,8 +62,8 @@ def err as response(
     .do()
 )
 
-assert(err.status() == 409)
-assert(err.body_contains("already exists"))
+assert(err.status() == 409, "conflict mock should return 409, got {{err.describe_status()}}")
+assert(err.body_contains("already exists"), "conflict mock body was: {{err.body()}}")
 print("POST users: {{err.describe_status()}}")
 
 // Inline mock — no array needed for a single mock
@@ -86,8 +86,9 @@ def ping_res as response(
 )
 
 assert(ping_res.ok())
-assert(ping_res.header("X-Service") == "mock")
-assert(ping_res.header("Cache-Control") == "no-cache")
+assert(ping_res.header("X-Service") == "mock", "X-Service header was \"{{ping_res.header(\"X-Service\")}}\"")
+assert(ping_res.header("Cache-Control") == "no-cache", "Cache-Control header was \"{{ping_res.header(\"Cache-Control\")}}\"")
+assert(ping_res.header("X-Version") == "2", "X-Version header was \"{{ping_res.header(\"X-Version\")}}\"")
 def ping_service_header as string(ping_res.header("X-Service"))
 print("header mock: {{ping_res.describe_status()}}, X-Service: {{ping_service_header}}")
 
@@ -102,7 +103,7 @@ def user_res as response(
 assert(user_res.ok())
 assert(user_res.body_contains("Marcelo"))
 assert(user_res.body_contains("marcelo@example.com"))
-assert(user_res.header("Content-Type") == "application/json")
+assert(user_res.header("Content-Type") == "application/json", "Content-Type was {{user_res.content_type()}}")
 assert(user_res.header("X-Request-Id") == "abc-123")
 def user_content_type as string(user_res.header("Content-Type"))
 print("json mock: {{user_res.describe_status()}}, Content-Type: {{user_content_type}}")

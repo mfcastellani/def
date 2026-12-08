@@ -31,7 +31,11 @@ pub enum Value {
     Mock(MockValue),
     File(FileValue),
     Uninitialized(Type),
-    Nil,
+    /// Only under `def check`: a variable whose value would come from a live
+    /// HTTP response that was not executed. Reading it raises
+    /// `DefError::DryRunUnknown`, so dependent statements are skipped too.
+    Unknown(Type),
+    Null,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +77,9 @@ pub struct RequestValue {
     pub mocks: Vec<MockValue>,
     pub snapshot: bool,
     pub mock_with_snapshot: bool,
+    /// Set by `.do()` under dry-run when the request was answered by a stub,
+    /// so `request.status()` reports "unknown" instead of a fake value.
+    pub stub: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -87,6 +94,10 @@ pub struct ResponseValue {
     /// `prefix:tag` segments in `xml`/`xml_all`/`xml_attr`/`xml_attr_all`/`xml_exists`/
     /// `xml_count` path arguments. Last registration for a given prefix wins.
     pub namespaces: Vec<(String, String)>,
+    /// True for the placeholder response `def check` (dry-run) returns when a
+    /// request would hit the network (no matching mock or saved snapshot).
+    /// Reading data from a stub response raises `DefError::DryRunUnknown`.
+    pub stub: bool,
 }
 
 impl Value {
@@ -105,7 +116,8 @@ impl Value {
             Value::Mock(_) => Some(Type::Mock),
             Value::File(_) => Some(Type::File),
             Value::Uninitialized(type_annotation) => Some(type_annotation.clone()),
-            Value::Nil => None,
+            Value::Unknown(type_annotation) => Some(type_annotation.clone()),
+            Value::Null => None,
         }
     }
 }

@@ -8,6 +8,10 @@ pub enum DefError {
     Request(String),
     LoopBreak, // internal signal: break() was called inside a loop body
     LoopNext,  // internal signal: next() was called inside a loop body
+    /// Internal signal used only by `def check` (dry-run): the value depends on a
+    /// live HTTP response that was not executed, so it cannot be verified. The
+    /// interpreter skips the enclosing statement instead of reporting a failure.
+    DryRunUnknown(String),
 }
 
 impl fmt::Display for DefError {
@@ -19,6 +23,10 @@ impl fmt::Display for DefError {
             DefError::Request(message) => write!(f, "request error: {message}"),
             DefError::LoopBreak => write!(f, "runtime error: break() called outside of a loop"),
             DefError::LoopNext => write!(f, "runtime error: next() called outside of a loop"),
+            DefError::DryRunUnknown(message) => write!(
+                f,
+                "runtime error: {message} depends on a live HTTP response that is not executed in dry-run mode"
+            ),
         }
     }
 }

@@ -9,7 +9,5 @@ def sum as function(a as integer, b as integer) (
 
 def n as integer(sum(10, 12))
 
-print("sum(10, 12) = {{n}}")
-
-assert(n == 22)
+assert(n == 22, "sum(10, 12) should return 22, got {{n}}")
 print("all assertions passed")

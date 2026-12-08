@@ -24,15 +24,22 @@ if name == "Marcelo" (
   print("string else branch")
 )
 
-print(empty)
-print(name)
-print(greet(name))
-print(label)
+assert(empty == "", "string should default to \"\", got \"{{empty}}\"")
+assert(name == "Marcelo", "concat(first, second) should be Marcelo, got {{name}}")
+assert(greet(name) == "Hello, Marcelo", "greet(name) returned \"{{greet(name)}}\"")
+assert(label == "known", "match on Marcelo should give \"known\", got \"{{label}}\"")
+print("all assertions passed")
 
-assert(empty == "")
-assert(name == "Marcelo")
-assert(greet(name) == "Hello, Marcelo")
-assert(label == "known")
+// Interpolation — {{expression}} works in every string literal, not only print()
+def user_id as integer(42)
+def base_url as string("https://api.example.com")
+def user_url as string("{{base_url}}/users/{{user_id}}")
+def summary as string("{{name}} has {{name == \"Marcelo\"}} id {{user_id + 1}}")
+def literal as string("\{{not_a_placeholder}}")   // \{ escapes the brace
+
+assert(user_url == "https://api.example.com/users/42", "interpolated URL was {{user_url}}")
+assert(summary == "Marcelo has true id 43", "interpolated summary was \"{{summary}}\"")
+assert(literal == concat("{", "{not_a_placeholder}}"), "\\{ should keep a literal brace, got {{literal}}")
 print("all assertions passed")
 
 // Const — immutable string binding
@@ -47,7 +54,7 @@ print("all assertions passed")
 // If the closing """ is indented, that indentation is removed from every content line.
 def body as string("""
   {
-    "name": "Marcelo",
+    "name": "{{name}}",
     "active": true
   }
   """)

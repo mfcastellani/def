@@ -113,13 +113,13 @@ fn dry_run_replays_saved_snapshot() {
     let dir = temp_dir();
     let snapshots = dir.join("snapshots");
     fs::create_dir_all(&snapshots).unwrap();
-    fs::write(snapshots.join("get-api-example-com-users-1-1.sdef"), "200").unwrap();
+    fs::write(snapshots.join("get-api-example-com-users-1.sdef"), "200").unwrap();
     fs::write(
-        snapshots.join("get-api-example-com-users-1-1.hdef"),
+        snapshots.join("get-api-example-com-users-1.hdef"),
         "content-type: application/json",
     )
     .unwrap();
-    fs::write(snapshots.join("get-api-example-com-users-1-1.jdef"), r#"{"id": 7}"#).unwrap();
+    fs::write(snapshots.join("get-api-example-com-users-1.jdef"), r#"{"id": 7}"#).unwrap();
 
     let skipped = check(
         r#"

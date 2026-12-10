@@ -23,8 +23,9 @@ fn response_headers_returns_array() {
         url: String::new(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     };
-    let value = call_response_method(response, "headers", Vec::new(), Path::new(".")).unwrap();
+    let value = call_response_method(response, "headers", Vec::new(), Path::new("."), false).unwrap();
     assert_eq!(
         value,
         Value::Array(vec![
@@ -58,9 +59,10 @@ fn response_headers_rejects_arguments() {
         url: String::new(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     };
     let error =
-        call_response_method(response, "headers", vec![Value::String("x".to_string())], Path::new("."))
+        call_response_method(response, "headers", vec![Value::String("x".to_string())], Path::new("."), false)
             .unwrap_err();
     assert!(
         matches!(error, DefError::Runtime(message) if message.contains("response.headers expects 0 arguments"))

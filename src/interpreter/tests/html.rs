@@ -12,6 +12,7 @@ fn html_response(body: &str) -> ResponseValue {
         url: String::new(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     }
 }
 
@@ -24,6 +25,7 @@ fn body_matches_returns_true_when_pattern_found() {
         "body_matches",
         vec![Value::String(r"Hello\s+World".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(true));
@@ -36,6 +38,7 @@ fn body_matches_returns_false_when_pattern_not_found() {
         "body_matches",
         vec![Value::String(r"\d{4}".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(false));
@@ -48,6 +51,7 @@ fn body_matches_works_on_json_body_too() {
         "body_matches",
         vec![Value::String(r#""count":\d+"#.to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(true));
@@ -60,6 +64,7 @@ fn body_matches_errors_on_invalid_regex() {
         "body_matches",
         vec![Value::String("[invalid".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -71,7 +76,7 @@ fn body_matches_errors_on_invalid_regex() {
 #[test]
 fn body_matches_errors_on_wrong_arg_count() {
     let error =
-        call_response_method(html_response("<p>x</p>"), "body_matches", vec![], Path::new("."))
+        call_response_method(html_response("<p>x</p>"), "body_matches", vec![], Path::new("."), false)
             .unwrap_err();
     assert!(
         matches!(&error, DefError::Runtime(msg) if msg.contains("response.body_matches expects 1 argument")),
@@ -88,6 +93,7 @@ fn html_returns_text_of_first_match() {
         "html",
         vec![Value::String("h1".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Title".to_string()));
@@ -100,6 +106,7 @@ fn html_returns_empty_string_when_no_match() {
         "html",
         vec![Value::String("h1".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String(String::new()));
@@ -112,6 +119,7 @@ fn html_works_with_class_selector() {
         "html",
         vec![Value::String("p.intro".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Welcome".to_string()));
@@ -124,6 +132,7 @@ fn html_works_with_title_tag() {
         "html",
         vec![Value::String("title".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("My Page".to_string()));
@@ -136,6 +145,7 @@ fn html_errors_on_invalid_selector() {
         "html",
         vec![Value::String("###bad".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -153,6 +163,7 @@ fn html_all_returns_all_matches() {
         "html_all",
         vec![Value::String("li".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -172,6 +183,7 @@ fn html_all_returns_empty_array_when_no_match() {
         "html_all",
         vec![Value::String("li".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Array(vec![]));
@@ -189,6 +201,7 @@ fn html_attr_returns_attribute_of_first_match() {
             Value::String("href".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("https://example.com".to_string()));
@@ -204,6 +217,7 @@ fn html_attr_returns_empty_string_when_no_match() {
             Value::String("href".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String(String::new()));
@@ -219,6 +233,7 @@ fn html_attr_returns_empty_string_when_attr_missing() {
             Value::String("href".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String(String::new()));
@@ -231,6 +246,7 @@ fn html_attr_errors_on_wrong_arg_count() {
         "html_attr",
         vec![Value::String("a".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(

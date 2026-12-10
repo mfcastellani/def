@@ -1,14 +1,14 @@
 // .snapshot() — save a response baseline
-// On the first run, .snapshot() saves the response body as a snapshot file
-// in the snapshots/ directory next to the .def file. On subsequent runs,
-// it compares the live response against the saved baseline and fails if the
-// structure diverges.
+// The request always goes to the network. The first time, .snapshot() saves
+// the response (status, headers, and body) under snapshots/ next to the .def
+// file; later runs leave the existing snapshot untouched. .snapshot() itself
+// never compares anything.
 //
-// Use .assert_snapshot() on the response object to explicitly trigger the
-// structural comparison check on a saved snapshot:
+// To validate later responses against the baseline, call .assert_snapshot()
+// on the response: it fails when the status or the JSON structure changed.
 //   res.assert_snapshot()
 //
-// To reset a snapshot, delete its file in snapshots/ and re-run.
+// To reset a snapshot, delete its files in snapshots/ and re-run.
 
 def language as string("Def")
 
@@ -17,7 +17,7 @@ def res as response(
     .path("https://httpbingo.org/anything")
     .body_from("jdef/body.jdef")
     .with_var(language)
-    .snapshot()   // saves/compares snapshot on every run
+    .snapshot()   // saves the response the first time; never compares
     .do()
 )
 

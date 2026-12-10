@@ -71,9 +71,11 @@ fn rejects_non_boolean_operator_operands() {
 
 #[test]
 fn rejects_non_numeric_ordered_comparison() {
-    let error = interpret_error("assert(\"a\" > \"b\")", ".");
+    // Strings are ordered (lexicographically); booleans are not.
+    let error = interpret_error("assert(true > false)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("support only integer and float"))
+        matches!(&error, DefError::Runtime(message) if message.contains("need two numbers or two strings")),
+        "{error:?}"
     );
 }
 

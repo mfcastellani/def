@@ -12,6 +12,7 @@ fn xml_response(body: &str) -> ResponseValue {
         url: String::new(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     }
 }
 
@@ -33,6 +34,7 @@ fn xml_root_text() {
         "xml",
         vec![Value::String("/user".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Marcelo".to_string()));
@@ -45,6 +47,7 @@ fn xml_nested_field() {
         "xml",
         vec![Value::String("/user/name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Marcelo".to_string()));
@@ -59,6 +62,7 @@ fn xml_indexed_sibling() {
         "xml",
         vec![Value::String("/items/item[1]".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("second".to_string()));
@@ -71,6 +75,7 @@ fn xml_path_not_found_errors() {
         "xml",
         vec![Value::String("/user/email".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -86,6 +91,7 @@ fn xml_invalid_body_errors() {
         "xml",
         vec![Value::String("/user".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -101,6 +107,7 @@ fn xml_invalid_path_missing_leading_slash_errors() {
         "xml",
         vec![Value::String("user".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -116,6 +123,7 @@ fn xml_invalid_path_unclosed_bracket_errors() {
         "xml",
         vec![Value::String("/items/item[0".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -127,7 +135,7 @@ fn xml_invalid_path_unclosed_bracket_errors() {
 #[test]
 fn xml_wrong_arg_count_errors() {
     let error =
-        call_response_method(xml_response("<user/>"), "xml", vec![], Path::new(".")).unwrap_err();
+        call_response_method(xml_response("<user/>"), "xml", vec![], Path::new("."), false).unwrap_err();
     assert!(
         matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml expects 1 argument")),
         "unexpected error: {error:?}"
@@ -141,6 +149,7 @@ fn xml_non_string_arg_errors() {
         "xml",
         vec![Value::Integer(1)],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -160,6 +169,7 @@ fn xml_all_returns_all_matches() {
         "xml_all",
         vec![Value::String("/items/item".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -179,6 +189,7 @@ fn xml_all_returns_empty_array_when_no_match() {
         "xml_all",
         vec![Value::String("/items/item".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Array(vec![]));
@@ -196,6 +207,7 @@ fn xml_attr_returns_attribute_of_match() {
             Value::String("id".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("42".to_string()));
@@ -211,6 +223,7 @@ fn xml_attr_missing_attribute_errors() {
             Value::String("id".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -226,6 +239,7 @@ fn xml_attr_wrong_arg_count_errors() {
         "xml_attr",
         vec![Value::String("/user".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -243,6 +257,7 @@ fn xml_exists_returns_true_for_existing_path() {
         "xml_exists",
         vec![Value::String("/user/name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(true));
@@ -255,6 +270,7 @@ fn xml_exists_returns_false_for_missing_path() {
         "xml_exists",
         vec![Value::String("/user/email".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(false));
@@ -267,6 +283,7 @@ fn xml_exists_wrong_arg_count_errors() {
         "xml_exists",
         vec![],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -332,6 +349,7 @@ fn xml_attr_all_returns_one_entry_per_match_with_empty_string_for_missing_attrib
             Value::String("id".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(
@@ -354,6 +372,7 @@ fn xml_attr_all_returns_empty_array_when_no_match() {
             Value::String("id".to_string()),
         ],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Array(vec![]));
@@ -366,6 +385,7 @@ fn xml_attr_all_wrong_arg_count_errors() {
         "xml_attr_all",
         vec![Value::String("/items/item".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -383,6 +403,7 @@ fn xml_count_returns_number_of_matches() {
         "xml_count",
         vec![Value::String("/items/item".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Integer(3));
@@ -395,6 +416,7 @@ fn xml_count_returns_zero_for_no_match_without_erroring() {
         "xml_count",
         vec![Value::String("/items/item".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Integer(0));
@@ -407,6 +429,7 @@ fn xml_count_wrong_arg_count_errors() {
         "xml_count",
         vec![],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -439,6 +462,7 @@ fn xml_with_prefixed_namespace_resolves_element() {
         "xml_exists",
         vec![Value::String("/soap:Envelope/soap:Body".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(true));
@@ -463,6 +487,7 @@ fn xml_with_default_namespace_resolves_via_registered_prefix() {
             "/soap:Envelope/soap:Body/user:GetUserResponse/User/Id".to_string(),
         )],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("123".to_string()));
@@ -484,6 +509,7 @@ fn xml_multiple_namespaces_resolve_independently() {
             "/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Id".to_string(),
         )],
         Path::new("."),
+        false,
     )
     .unwrap();
     let name = call_response_method(
@@ -493,6 +519,7 @@ fn xml_multiple_namespaces_resolve_independently() {
             "/soap:Envelope/soap:Body/user:GetUserResponse/user:User/user:Name".to_string(),
         )],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(id, Value::String("123".to_string()));
@@ -511,6 +538,7 @@ fn xml_unprefixed_path_still_matches_namespaced_document() {
             "/Envelope/Body/GetUserResponse/User/Id".to_string(),
         )],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("123".to_string()));
@@ -527,6 +555,7 @@ fn xml_unknown_namespace_prefix_errors() {
         "xml",
         vec![Value::String("/unknown:Envelope".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -641,6 +670,7 @@ fn xml_empty_body_errors_without_panicking() {
         "xml",
         vec![Value::String("/anything".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -659,6 +689,7 @@ fn xml_exists_on_empty_body_errors_without_panicking() {
         "xml_exists",
         vec![Value::String("/anything".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -674,6 +705,7 @@ fn xml_malformed_body_errors_without_panicking() {
         "xml",
         vec![Value::String("/user/name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -689,6 +721,7 @@ fn xml_empty_element_returns_empty_string_text() {
         "xml",
         vec![Value::String("/user/name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("".to_string()));
@@ -701,6 +734,7 @@ fn xml_utf8_non_ascii_text_round_trips() {
         "xml",
         vec![Value::String("/user/name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Márcio Åström 日本語".to_string()));

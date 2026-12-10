@@ -39,6 +39,10 @@ enum Command {
         /// Pass a named parameter: --param key=value (repeatable)
         #[arg(long = "param", value_name = "KEY=VALUE")]
         params: Vec<String>,
+        /// Re-record snapshots: .snapshot() and .mock_with_snapshot() overwrite
+        /// existing recordings, and assert_snapshot() saves the response instead of comparing
+        #[arg(long)]
+        update_snapshots: bool,
     },
     /// Validate a .def script without touching the network (dry-run)
     Check {
@@ -52,7 +56,7 @@ enum Command {
     Server {
         /// Path to the .def file that declares the mocks
         file: String,
-        /// Port to listen on (default: 8765)
+        /// Port to listen on
         #[arg(long, default_value_t = 8765)]
         port: u16,
     },
@@ -69,7 +73,7 @@ fn main() {
     let cli = Cli::parse();
 
     match cli.command {
-        Command::Run { file, params } => {
+        Command::Run { file, params, update_snapshots } => {
             let params = match parse_params(params) {
                 Ok(p) => p,
                 Err(e) => {
@@ -77,7 +81,7 @@ fn main() {
                     process::exit(1);
                 }
             };
-            if let Err(error) = run(&file, params) {
+            if let Err(error) = run(&file, params, update_snapshots) {
                 eprintln!("{error}");
                 process::exit(1);
             }
@@ -125,7 +129,7 @@ fn parse_params(raw: Vec<String>) -> DefResult<HashMap<String, String>> {
     Ok(map)
 }
 
-fn run(path: &str, params: HashMap<String, String>) -> DefResult<()> {
+fn run(path: &str, params: HashMap<String, String>, update_snapshots: bool) -> DefResult<()> {
     let source = fs::read_to_string(path)
         .map_err(|error| DefError::Runtime(format!("failed to read '{path}': {error}")))?;
 
@@ -138,6 +142,7 @@ fn run(path: &str, params: HashMap<String, String>) -> DefResult<()> {
     Interpreter::with_base_dir(base_dir)
         .with_source_file(path)
         .with_params(params)
+        .with_update_snapshots(update_snapshots)
         .interpret(&program)?;
 
     Ok(())

@@ -11,6 +11,10 @@ use scraper::{Html, Selector};
 use crate::error::{DefError, DefResult};
 use crate::value::{BackoffStrategy, RequestValue, ResponseValue, Value};
 
+use super::mock_match::{next_mock_step, select_mock, MockCalls, MockRequest};
+use super::snapshots;
+use super::values::describe_value;
+
 pub(super) fn new_request_value(method: &str) -> Value {
     Value::Request(RequestValue {
         method: method.to_ascii_uppercase(),
@@ -28,7 +32,17 @@ pub(super) fn new_request_value(method: &str) -> Value {
         snapshot: false,
         mock_with_snapshot: false,
         stub: false,
+        snapshot_name: None,
     })
+}
+
+/// What `request` methods need from the interpreter.
+pub(super) struct RequestContext<'a> {
+    pub base_dir: &'a Path,
+    pub dry_run: bool,
+    /// `def run --update-snapshots`: re-record instead of replaying/asserting.
+    pub update_snapshots: bool,
+    pub mock_calls: &'a mut MockCalls,
 }
 
 pub(super) enum RequestMethodResult {
@@ -40,9 +54,9 @@ pub(super) fn apply_request_method(
     request: &mut RequestValue,
     name: &str,
     args: Vec<Value>,
-    base_dir: &Path,
-    dry_run: bool,
+    ctx: &mut RequestContext,
 ) -> DefResult<RequestMethodResult> {
+    let base_dir = ctx.base_dir;
     match name {
         "path" => {
             if args.len() != 1 {
@@ -80,7 +94,7 @@ pub(super) fn apply_request_method(
                 ));
             };
 
-            for (name, value) in read_headers_file(base_dir, path)? {
+            for (name, value) in read_headers_file("request.headers_from", base_dir, path)? {
                 let value = render_template(&value, &request.vars);
                 set_request_header(&mut request.headers, &name, &value)?;
             }
@@ -127,7 +141,7 @@ pub(super) fn apply_request_method(
                 ));
             };
 
-            let raw = read_body_file(base_dir, path)?;
+            let raw = read_body_file("request.body_from", base_dir, path)?;
             request.body = Some(render_template(&raw, &request.vars));
 
             let already_has_content_type = request
@@ -349,24 +363,28 @@ pub(super) fn apply_request_method(
             }
             Ok(RequestMethodResult::Request)
         }
-        "snapshot" => {
-            if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
-                    "request.snapshot expects 0 arguments, got {}",
-                    args.len()
-                )));
+        "snapshot" | "mock_with_snapshot" => {
+            let method = format!("request.{name}");
+            let explicit = match args.as_slice() {
+                [] => None,
+                [Value::String(snapshot_name)] => {
+                    snapshots::validate_name(&method, snapshot_name)?;
+                    Some(snapshot_name.clone())
+                }
+                _ => {
+                    return Err(DefError::Runtime(format!(
+                        "{method} expects no argument or a snapshot name string"
+                    )))
+                }
+            };
+            if name == "snapshot" {
+                request.snapshot = true;
+            } else {
+                request.mock_with_snapshot = true;
             }
-            request.snapshot = true;
-            Ok(RequestMethodResult::Request)
-        }
-        "mock_with_snapshot" => {
-            if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
-                    "request.mock_with_snapshot expects 0 arguments, got {}",
-                    args.len()
-                )));
+            if explicit.is_some() {
+                request.snapshot_name = explicit;
             }
-            request.mock_with_snapshot = true;
             Ok(RequestMethodResult::Request)
         }
         "do" => {
@@ -377,31 +395,41 @@ pub(super) fn apply_request_method(
                 )));
             }
 
-            if dry_run {
-                let response = dry_run_response(request, base_dir)?;
+            let snapshot_name = snapshot_name_for(request)?;
+            let snapshots_dir = base_dir.join("snapshots");
+
+            if ctx.dry_run {
+                let mut response = dry_run_response(request, &snapshots_dir, &snapshot_name, ctx.mock_calls)?;
+                response.snapshot_name = Some(snapshot_name);
                 request.stub = response.stub;
                 request.status = Some(response.status);
                 return Ok(RequestMethodResult::Value(Value::Response(response)));
             }
 
-            if request.mock_with_snapshot {
-                let url = request.path.as_deref().unwrap_or("unknown").to_string();
-                let base_name = snapshot_slug(&request.method, &url);
-                let snapshots_dir = base_dir.join("snapshots");
-                if let Some(response) = load_response_snapshot(&snapshots_dir, &base_name, &request.method, &url) {
-                    return Ok(RequestMethodResult::Value(Value::Response(response)));
-                }
-                let response_value = execute_http_request(request)?;
-                if let Value::Response(ref rv) = response_value {
-                    save_snapshot(rv, &request.method, &url, base_dir);
-                }
-                return Ok(RequestMethodResult::Value(response_value));
+            let path = request_path(request)?;
+            let recorded = snapshots::exists(&snapshots_dir, &snapshot_name);
+
+            // mock_with_snapshot: replay the recording when there is one.
+            if request.mock_with_snapshot && recorded && !ctx.update_snapshots {
+                let response = snapshots::read(&snapshots_dir, &snapshot_name, &request.method, &path)
+                    .ok_or_else(|| {
+                        DefError::Runtime(format!(
+                            "snapshot '{}' is invalid: its .sdef file must contain a status code",
+                            snapshots_dir.join(&snapshot_name).display()
+                        ))
+                    })?;
+                request.status = Some(response.status);
+                return Ok(RequestMethodResult::Value(Value::Response(response)));
             }
 
-            let response = execute_http_request(request)?;
-            if request.snapshot {
-                if let Value::Response(ref rv) = response {
-                    save_snapshot(rv, &request.method, request.path.as_deref().unwrap_or("unknown"), base_dir);
+            let mut response = execute_http_request(request, ctx.mock_calls)?;
+            if let Value::Response(ref mut rv) = response {
+                rv.snapshot_name = Some(snapshot_name.clone());
+                let records = request.snapshot || request.mock_with_snapshot;
+                if records && (!recorded || ctx.update_snapshots) {
+                    snapshots::write(&snapshots_dir, &snapshot_name, rv)?;
+                    let verb = if recorded { "updated" } else { "saved" };
+                    println!("snapshot: {verb} snapshots/{snapshot_name}");
                 }
             }
             Ok(RequestMethodResult::Value(response))
@@ -595,11 +623,16 @@ fn check_unresolved_vars(request: &RequestValue) -> DefResult<()> {
     Ok(())
 }
 
-pub(super) fn read_headers_file(base_dir: &Path, header_path: &str) -> DefResult<Vec<(String, String)>> {
+/// `method` names the caller in errors (`request.headers_from`, `mock.headers_from`).
+pub(super) fn read_headers_file(
+    method: &str,
+    base_dir: &Path,
+    header_path: &str,
+) -> DefResult<Vec<(String, String)>> {
     let path = resolve_path(base_dir, header_path);
     let source = fs::read_to_string(&path).map_err(|error| {
         DefError::Runtime(format!(
-            "request.headers_from failed to read '{}': {error}",
+            "{method} failed to read '{}': {error}",
             path.display()
         ))
     })?;
@@ -607,11 +640,12 @@ pub(super) fn read_headers_file(base_dir: &Path, header_path: &str) -> DefResult
     parse_headers_source(&source, &path.display().to_string())
 }
 
-pub(super) fn read_body_file(base_dir: &Path, body_path: &str) -> DefResult<String> {
+/// `method` names the caller in errors (`request.body_from`, `mock.body_from`).
+pub(super) fn read_body_file(method: &str, base_dir: &Path, body_path: &str) -> DefResult<String> {
     let path = resolve_path(base_dir, body_path);
     fs::read_to_string(&path).map_err(|error| {
         DefError::Runtime(format!(
-            "request.body_from failed to read '{}': {error}",
+            "{method} failed to read '{}': {error}",
             path.display()
         ))
     })
@@ -749,12 +783,12 @@ pub(super) fn resolve_path(base_dir: &Path, path: &str) -> PathBuf {
     }
 }
 
-fn execute_http_request(request: &mut RequestValue) -> DefResult<Value> {
+fn execute_http_request(request: &mut RequestValue, mock_calls: &mut MockCalls) -> DefResult<Value> {
     let max_attempts = request.retries as usize + 1;
     let mut last_error = String::new();
 
     for attempt in 0..max_attempts {
-        match execute_http_request_once(request) {
+        match execute_http_request_once(request, mock_calls) {
             Ok(value) => {
                 if let Value::Response(ref r) = value {
                     request.status = Some(r.status);
@@ -777,14 +811,23 @@ fn execute_http_request(request: &mut RequestValue) -> DefResult<Value> {
     Err(DefError::Request(last_error))
 }
 
-/// Returns the response of the first mock matching `request`, if any.
+/// The response of the mock that matches `request`, if any (see
+/// `mock_match` for the rules), advancing its response sequence.
 /// `apply_delay` is false under dry-run so `def check` never sleeps.
-fn mocked_response(request: &RequestValue, path: &str, apply_delay: bool) -> DefResult<Option<ResponseValue>> {
-    let Some(mock) = request
-        .mocks
-        .iter()
-        .find(|mock| mock.method.eq_ignore_ascii_case(&request.method) && mock.url == path)
-    else {
+fn mocked_response(
+    request: &RequestValue,
+    path: &str,
+    apply_delay: bool,
+    mock_calls: &mut MockCalls,
+) -> DefResult<Option<ResponseValue>> {
+    let incoming = MockRequest {
+        method: &request.method,
+        url: path,
+        extra_query: &request.query_strings,
+        headers: &request.headers,
+        body: request.body.as_deref().unwrap_or(""),
+    };
+    let Some(mock) = select_mock(&request.mocks, &incoming) else {
         return Ok(None);
     };
     if !mock.configured {
@@ -796,15 +839,17 @@ fn mocked_response(request: &RequestValue, path: &str, apply_delay: bool) -> Def
     if apply_delay && mock.delay_ms > 0 {
         thread::sleep(Duration::from_millis(mock.delay_ms));
     }
+    let (status, body) = next_mock_step(mock, mock_calls);
     Ok(Some(ResponseValue {
-        status: mock.status,
-        body: mock.body.clone(),
+        status,
+        body,
         headers: mock.headers.clone(),
         duration_ms: mock.delay_ms as i64,
         method: request.method.clone(),
         url: path.to_string(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     }))
 }
 
@@ -823,18 +868,21 @@ fn request_path(request: &RequestValue) -> DefResult<String> {
 /// `.mock_with_snapshot()`; otherwise a stub response is returned, and reading
 /// any data from it raises `DefError::DryRunUnknown` so the dependent statement
 /// is skipped rather than reported as a failure.
-fn dry_run_response(request: &RequestValue, base_dir: &Path) -> DefResult<ResponseValue> {
+fn dry_run_response(
+    request: &RequestValue,
+    snapshots_dir: &Path,
+    snapshot_name: &str,
+    mock_calls: &mut MockCalls,
+) -> DefResult<ResponseValue> {
     check_unresolved_vars(request)?;
     let path = request_path(request)?;
 
-    if let Some(response) = mocked_response(request, &path, false)? {
+    if let Some(response) = mocked_response(request, &path, false, mock_calls)? {
         return Ok(response);
     }
 
     if request.snapshot || request.mock_with_snapshot {
-        let base_name = snapshot_slug(&request.method, &path);
-        let snapshots_dir = base_dir.join("snapshots");
-        if let Some(response) = load_response_snapshot(&snapshots_dir, &base_name, &request.method, &path) {
+        if let Some(response) = snapshots::read(snapshots_dir, snapshot_name, &request.method, &path) {
             return Ok(response);
         }
     }
@@ -848,15 +896,26 @@ fn dry_run_response(request: &RequestValue, base_dir: &Path) -> DefResult<Respon
         url: path,
         namespaces: Vec::new(),
         stub: true,
+        snapshot_name: None,
     })
 }
 
-fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
+/// The snapshot name for a request: `.snapshot("name")` if given, otherwise
+/// the stable default from its method, URL and query string.
+fn snapshot_name_for(request: &RequestValue) -> DefResult<String> {
+    if let Some(name) = &request.snapshot_name {
+        return Ok(name.clone());
+    }
+    let path = request_path(request)?;
+    Ok(snapshots::default_name(&request.method, &path, &request.query_strings))
+}
+
+fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls) -> DefResult<Value> {
     check_unresolved_vars(request)?;
     let path = request_path(request)?;
 
     // Check mocks first
-    if let Some(response) = mocked_response(request, &path, true)? {
+    if let Some(response) = mocked_response(request, &path, true, mock_calls)? {
         return Ok(Value::Response(response));
     }
 
@@ -904,6 +963,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
                 url: path.clone(),
                 namespaces: Vec::new(),
                 stub: false,
+                snapshot_name: None,
             }));
         }
         Err(ureq::Error::Transport(transport)) => {
@@ -940,6 +1000,7 @@ fn execute_http_request_once(request: &RequestValue) -> DefResult<Value> {
         url: path.clone(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     }))
 }
 
@@ -974,12 +1035,12 @@ fn parse_backoff_ms(method: &str, args: &[Value]) -> DefResult<u64> {
 
 // ── JSON path helpers ─────────────────────────────────────────────────────────
 
-enum JsonPathSegment {
+pub(super) enum JsonPathSegment {
     Field(String),
     Index(usize),
 }
 
-fn parse_json_path(path: &str) -> Result<Vec<JsonPathSegment>, String> {
+pub(super) fn parse_json_path(path: &str) -> Result<Vec<JsonPathSegment>, String> {
     if !path.starts_with('$') {
         return Err(format!("invalid json path '{path}'"));
     }
@@ -1031,7 +1092,7 @@ fn parse_json_path(path: &str) -> Result<Vec<JsonPathSegment>, String> {
     Ok(segments)
 }
 
-fn navigate_json<'a>(
+pub(super) fn navigate_json<'a>(
     root: &'a serde_json::Value,
     segments: &[JsonPathSegment],
 ) -> Option<&'a serde_json::Value> {
@@ -1045,7 +1106,7 @@ fn navigate_json<'a>(
     Some(current)
 }
 
-fn json_to_def_value(v: &serde_json::Value) -> Value {
+pub(super) fn json_to_def_value(v: &serde_json::Value) -> Value {
     match v {
         serde_json::Value::Null => Value::Null,
         serde_json::Value::Bool(b) => Value::Boolean(*b),
@@ -1269,6 +1330,7 @@ pub(super) fn call_response_method(
     name: &str,
     args: Vec<Value>,
     base_dir: &Path,
+    update_snapshots: bool,
 ) -> DefResult<Value> {
     // A stub response (dry-run, no mock or snapshot) carries no real data:
     // every data accessor is unknown. `inspect()` (debug output) and unknown
@@ -1731,52 +1793,55 @@ pub(super) fn call_response_method(
             Ok(Value::String(value))
         }
         "assert_snapshot" => {
-            if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
-                    "response.assert_snapshot expects 0 arguments, got {}",
-                    args.len()
-                )));
+            let mut ignore = Vec::with_capacity(args.len());
+            for arg in args {
+                match arg {
+                    Value::String(path) => ignore.push(path),
+                    other => {
+                        return Err(DefError::Runtime(format!(
+                            "response.assert_snapshot expects paths to ignore as strings, got {}",
+                            describe_value(&other)
+                        )))
+                    }
+                }
             }
 
-            let base_name = snapshot_slug(&response.method, &response.url);
+            let snapshot_name = response
+                .snapshot_name
+                .clone()
+                .unwrap_or_else(|| snapshots::default_name(&response.method, &response.url, &[]));
             let snapshots_dir = base_dir.join("snapshots");
 
-            let Some(snapshot) = load_response_snapshot(&snapshots_dir, &base_name, &response.method, &response.url) else {
+            if update_snapshots {
+                // Skip the write when this response was just recorded (e.g. by
+                // .snapshot() on the same request) and the files already match.
+                let current = snapshots::read(&snapshots_dir, &snapshot_name, &response.method, &response.url);
+                let unchanged = current.as_ref().is_some_and(|recorded| {
+                    recorded.status == response.status
+                        && recorded.body == response.body
+                        && recorded.headers == response.headers
+                });
+                if !unchanged {
+                    let verb = if current.is_some() { "updated" } else { "saved" };
+                    snapshots::write(&snapshots_dir, &snapshot_name, &response)?;
+                    println!("snapshot: {verb} snapshots/{snapshot_name}");
+                }
+                return Ok(Value::Response(response));
+            }
+
+            let Some(snapshot) = snapshots::read(&snapshots_dir, &snapshot_name, &response.method, &response.url) else {
                 return Err(DefError::Runtime(format!(
-                    "assert_snapshot: no snapshot found for {} {} — run with .snapshot() first",
+                    "assert_snapshot: no snapshot 'snapshots/{snapshot_name}' for {} {} — \
+                     record it with .snapshot() or run with --update-snapshots",
                     response.method, response.url
                 )));
             };
 
-            if snapshot.status != response.status {
+            let diffs = snapshots::compare(&snapshot, &response, &ignore)?;
+            if !diffs.is_empty() {
                 return Err(DefError::Runtime(format!(
-                    "assert_snapshot failed: status changed from {} to {}",
-                    snapshot.status, response.status
-                )));
-            }
-
-            let is_json = response.headers.iter().any(|(k, v)| {
-                k == "content-type" && v.contains("application/json")
-            });
-
-            if is_json {
-                let snap_json: serde_json::Value = serde_json::from_str(&snapshot.body)
-                    .map_err(|_| DefError::Runtime("assert_snapshot: snapshot body is not valid JSON".to_string()))?;
-                let actual_json: serde_json::Value = serde_json::from_str(&response.body)
-                    .map_err(|_| DefError::Runtime("assert_snapshot: response body is not valid JSON".to_string()))?;
-
-                let diffs = compare_json_structures(&snap_json, &actual_json, "$");
-                if !diffs.is_empty() {
-                    return Err(DefError::Runtime(format!(
-                        "assert_snapshot failed: JSON structure changed\n{}",
-                        diffs.join("\n")
-                    )));
-                }
-            } else if snapshot.body.is_empty() != response.body.is_empty() {
-                return Err(DefError::Runtime(format!(
-                    "assert_snapshot failed: body presence changed (snapshot was {}, response is {})",
-                    if snapshot.body.is_empty() { "empty" } else { "non-empty" },
-                    if response.body.is_empty() { "empty" } else { "non-empty" },
+                    "assert_snapshot failed for snapshots/{snapshot_name}:\n  {}",
+                    diffs.join("\n  ")
                 )));
             }
 
@@ -1788,185 +1853,66 @@ pub(super) fn call_response_method(
     }
 }
 
-fn compare_json_structures(
-    snapshot: &serde_json::Value,
-    actual: &serde_json::Value,
-    path: &str,
-) -> Vec<String> {
-    use serde_json::Value as J;
-    match (snapshot, actual) {
-        (J::Null, J::Null) | (J::Bool(_), J::Bool(_)) | (J::Number(_), J::Number(_)) | (J::String(_), J::String(_)) => vec![],
-        (J::Array(snap_arr), J::Array(act_arr)) => {
-            if snap_arr.is_empty() && !act_arr.is_empty() {
-                vec![format!("{path}: expected empty array, got array with {} element(s)", act_arr.len())]
-            } else if !snap_arr.is_empty() && act_arr.is_empty() {
-                vec![format!("{path}: expected non-empty array, got empty array")]
-            } else if !snap_arr.is_empty() {
-                compare_json_structures(&snap_arr[0], &act_arr[0], &format!("{path}[0]"))
-            } else {
-                vec![]
-            }
+// ── response snapshot helpers (mock_with_snapshot, mock.from_snapshot) ────────
+
+/// Response headers that describe how the original response was transported,
+/// not its content. Replaying them from a snapshot would be wrong: the body
+/// is stored decoded and `def server` frames it itself.
+const TRANSPORT_HEADERS: &[&str] = &[
+    "content-length",
+    "transfer-encoding",
+    "content-encoding",
+    "connection",
+    "keep-alive",
+];
+
+/// The recorded response a `mock(...).from_snapshot(...)` replays.
+///
+/// - `explicit = None`: the snapshot recorded for the mock's own method and
+///   URL under `snapshots/`.
+/// - `explicit = Some(path)`: a specific snapshot, as its path without
+///   extension (`snapshots/get-api-example-com-users-1`) or with one
+///   of its files' extensions (`.sdef`, `.hdef`, `.jdef`, `.tdef`).
+pub(super) fn load_snapshot_for_mock(
+    base_dir: &Path,
+    method: &str,
+    url: &str,
+    explicit: Option<&str>,
+) -> DefResult<ResponseValue> {
+    let response = match explicit {
+        None => {
+            let name = snapshots::default_name(method, url, &[]);
+            let snapshots_dir = base_dir.join("snapshots");
+            snapshots::read(&snapshots_dir, &name, method, url).ok_or_else(|| {
+                DefError::Runtime(format!(
+                    "mock.from_snapshot: no snapshot 'snapshots/{name}' for {method} {url} \
+                     — record one with .snapshot() first, or pass the snapshot path"
+                ))
+            })?
         }
-        (J::Object(snap_obj), J::Object(act_obj)) => {
-            let mut diffs = vec![];
-            for (key, snap_val) in snap_obj {
-                match act_obj.get(key) {
-                    None => diffs.push(format!("{path}: missing field \"{key}\"")),
-                    Some(act_val) => diffs.extend(compare_json_structures(snap_val, act_val, &format!("{path}.{key}"))),
-                }
-            }
-            for key in act_obj.keys() {
-                if !snap_obj.contains_key(key) {
-                    diffs.push(format!("{path}: unexpected field \"{key}\" not present in snapshot"));
-                }
-            }
-            diffs
+        Some(path) => {
+            let path = resolve_path(base_dir, path);
+            let path = match path.extension().and_then(|e| e.to_str()) {
+                Some("sdef" | "hdef" | "jdef" | "xdef" | "html" | "tdef") => path.with_extension(""),
+                _ => path,
+            };
+            let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+            let stem = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            snapshots::read(&dir, &stem, method, url).ok_or_else(|| {
+                DefError::Runtime(format!(
+                    "mock.from_snapshot: snapshot '{}' not found (expected '{}.sdef')",
+                    path.display(),
+                    path.display()
+                ))
+            })?
         }
-        _ => vec![format!(
-            "{path}: expected {}, got {}",
-            json_type_name(snapshot),
-            json_type_name(actual)
-        )],
-    }
-}
-
-fn json_type_name(v: &serde_json::Value) -> &'static str {
-    match v {
-        serde_json::Value::Null => "null",
-        serde_json::Value::Bool(_) => "boolean",
-        serde_json::Value::Number(_) => "number",
-        serde_json::Value::String(_) => "string",
-        serde_json::Value::Array(_) => "array",
-        serde_json::Value::Object(_) => "object",
-    }
-}
-
-fn snapshot_slug(method: &str, url: &str) -> String {
-    let method = method.to_lowercase();
-    let url = url
-        .trim_start_matches("https://")
-        .trim_start_matches("http://");
-    let slug: String = url
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
-        .collect();
-    let slug = slug
-        .split('-')
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    format!("{method}-{slug}")
-}
-
-fn snapshot_exists(snapshots_dir: &Path, base_name: &str) -> bool {
-    let Ok(entries) = fs::read_dir(snapshots_dir) else {
-        return false;
     };
-    let prefix = format!("{base_name}-");
-    entries.flatten().any(|e| {
-        e.file_name()
-            .to_string_lossy()
-            .starts_with(prefix.as_str())
-    })
-}
-
-fn save_snapshot(response: &ResponseValue, method: &str, url: &str, base_dir: &Path) {
-    write_response_snapshot(response, &snapshot_slug(method, url), base_dir);
-}
-
-// ── response snapshot helpers (mock_with_snapshot) ────────────────────────────
-
-fn load_response_snapshot(snapshots_dir: &Path, base_name: &str, method: &str, url: &str) -> Option<ResponseValue> {
-    let Ok(entries) = fs::read_dir(snapshots_dir) else {
-        return None;
-    };
-    let prefix = format!("{base_name}-");
-    let sdef_entry = entries.flatten().find(|e| {
-        let name = e.file_name().to_string_lossy().to_string();
-        name.starts_with(prefix.as_str()) && name.ends_with(".sdef")
-    })?;
-
-    let file_stem = sdef_entry
-        .file_name()
-        .to_string_lossy()
-        .trim_end_matches(".sdef")
-        .to_string();
-
-    let status_str = fs::read_to_string(sdef_entry.path()).ok()?;
-    let status: i64 = status_str.trim().parse().ok()?;
-
-    let hdef_path = snapshots_dir.join(format!("{file_stem}.hdef"));
-    let headers = if hdef_path.exists() {
-        fs::read_to_string(&hdef_path)
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| {
-                line.split_once(": ").map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
-
-    let jdef_path = snapshots_dir.join(format!("{file_stem}.jdef"));
-    let tdef_path = snapshots_dir.join(format!("{file_stem}.tdef"));
-    let body = if jdef_path.exists() {
-        fs::read_to_string(&jdef_path).unwrap_or_default()
-    } else if tdef_path.exists() {
-        fs::read_to_string(&tdef_path).unwrap_or_default()
-    } else {
-        String::new()
-    };
-
-    Some(ResponseValue {
-        status,
-        body,
-        headers,
-        duration_ms: 0,
-        method: method.to_string(),
-        url: url.to_string(),
-        namespaces: Vec::new(),
-        stub: false,
-    })
-}
-
-fn write_response_snapshot(response: &ResponseValue, base_name: &str, base_dir: &Path) {
-    let snapshots_dir = base_dir.join("snapshots");
-
-    if snapshot_exists(&snapshots_dir, base_name) {
-        return;
-    }
-
-    if let Err(e) = fs::create_dir_all(&snapshots_dir) {
-        eprintln!("snapshot: failed to create snapshots directory: {e}");
-        return;
-    }
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
-    let name = format!("{base_name}-{timestamp}");
-
-    let _ = fs::write(snapshots_dir.join(format!("{name}.sdef")), response.status.to_string());
-
-    if !response.headers.is_empty() {
-        let content = response
+    Ok(ResponseValue {
+        headers: response
             .headers
-            .iter()
-            .map(|(k, v)| format!("{k}: {v}"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        let _ = fs::write(snapshots_dir.join(format!("{name}.hdef")), content);
-    }
-
-    if !response.body.is_empty() {
-        let is_json = response.headers.iter().any(|(k, v)| {
-            k.to_ascii_lowercase() == "content-type" && v.contains("application/json")
-        });
-        let ext = if is_json { "jdef" } else { "tdef" };
-        let _ = fs::write(snapshots_dir.join(format!("{name}.{ext}")), &response.body);
-    }
-
-    println!("snapshot: snapshots/{name}");
+            .into_iter()
+            .filter(|(name, _)| !TRANSPORT_HEADERS.contains(&name.as_str()))
+            .collect(),
+        ..response
+    })
 }

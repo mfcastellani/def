@@ -1,0 +1,51 @@
+{
+  "args": {},
+  "headers": {
+    "Accept": [
+      "*/*"
+    ],
+    "Accept-Encoding": [
+      "gzip"
+    ],
+    "Content-Length": [
+      "53"
+    ],
+    "Content-Type": [
+      "application/json"
+    ],
+    "Host": [
+      "httpbingo.org"
+    ],
+    "User-Agent": [
+      "ureq/2.12.1"
+    ],
+    "Via": [
+      "1.1 fly.io, 1.1 fly.io"
+    ],
+    "X-Forwarded-For": [
+      "203.0.113.10, 66.241.125.232"
+    ],
+    "X-Forwarded-Port": [
+      "443"
+    ],
+    "X-Forwarded-Proto": [
+      "https"
+    ],
+    "X-Forwarded-Ssl": [
+      "on"
+    ],
+    "X-Request-Start": [
+      "t=1796776686389662"
+    ]
+  },
+  "method": "POST",
+  "origin": "203.0.113.10",
+  "url": "https://httpbingo.org/anything",
+  "data": "{\n  \"language\": \"Def\",\n  \"purpose\": \"HTTP testing\"\n}\n",
+  "files": {},
+  "form": {},
+  "json": {
+    "language": "Def",
+    "purpose": "HTTP testing"
+  }
+}

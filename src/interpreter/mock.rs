@@ -1,9 +1,18 @@
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{DefError, DefResult};
-use crate::value::{MockValue, Value};
+use crate::value::{MockCondition, MockStep, MockValue, Value};
 
-use super::http::{name_value_args, read_body_file, read_headers_file, render_template};
+use super::http::{
+    load_snapshot_for_mock, name_value_args, parse_json_path, read_body_file, read_headers_file, render_template,
+};
+
+/// A fresh identity for a new mock (copies of a mock keep their id).
+pub(super) fn next_mock_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
 
 pub(super) fn call_mock_method(
     mut mock: MockValue,
@@ -38,7 +47,7 @@ pub(super) fn call_mock_method(
         }
         "headers_from" => {
             let path = single_string_arg("mock.headers_from", args)?;
-            for (header_name, value) in read_headers_file(base_dir, &path)? {
+            for (header_name, value) in read_headers_file("mock.headers_from", base_dir, &path)? {
                 let value = render_template(&value, &mock.vars);
                 set_mock_header(&mut mock.headers, &header_name, &value)?;
             }
@@ -46,7 +55,7 @@ pub(super) fn call_mock_method(
         }
         "body_from" => {
             let path = single_string_arg("mock.body_from", args)?;
-            let raw = read_body_file(base_dir, &path)?;
+            let raw = read_body_file("mock.body_from", base_dir, &path)?;
             mock.body = render_template(&raw, &mock.vars);
             mock.configured = true;
             Ok(Value::Mock(mock))
@@ -56,6 +65,68 @@ pub(super) fn call_mock_method(
             set_mock_var(&mut mock.vars, &var_name, &value);
             apply_mock_vars_to_headers(&mut mock.headers, &mock.vars);
             apply_mock_vars_to_body(&mut mock.body, &mock.vars);
+            Ok(Value::Mock(mock))
+        }
+        // ── conditions: which requests this mock answers ──────────────────────
+        "when_query" => {
+            let (name, value) = name_value_args("mock.when_query", args)?;
+            mock.conditions.push(MockCondition::Query(name, value));
+            Ok(Value::Mock(mock))
+        }
+        "when_header" => {
+            let (name, value) = name_value_args("mock.when_header", args)?;
+            mock.conditions.push(MockCondition::Header(name, value));
+            Ok(Value::Mock(mock))
+        }
+        "when_body" => {
+            let text = single_string_arg("mock.when_body", args)?;
+            mock.conditions.push(MockCondition::Body(text));
+            Ok(Value::Mock(mock))
+        }
+        "when_json" => {
+            let (path, value) = match args.as_slice() {
+                [Value::String(path), value] => (path.clone(), value.clone()),
+                _ => {
+                    return Err(DefError::Runtime(
+                        "mock.when_json expects (\"$.path\", value)".to_string(),
+                    ))
+                }
+            };
+            parse_json_path(&path).map_err(|_| {
+                DefError::Runtime(format!("mock.when_json: invalid json path '{path}'"))
+            })?;
+            if !matches!(
+                value,
+                Value::String(_) | Value::Integer(_) | Value::Float(_) | Value::Boolean(_) | Value::Null
+            ) {
+                return Err(DefError::Runtime(
+                    "mock.when_json value must be a string, integer, float, boolean, or null"
+                        .to_string(),
+                ));
+            }
+            mock.conditions.push(MockCondition::Json(path, Box::new(value)));
+            Ok(Value::Mock(mock))
+        }
+        // ── response sequences ────────────────────────────────────────────────
+        "then_reply" | "then_fail" => {
+            if !mock.configured {
+                return Err(DefError::Runtime(format!(
+                    "mock.{name} must come after .reply(...), .fail(...), .body_from(...) or .from_snapshot(...)"
+                )));
+            }
+            let step = match args.as_slice() {
+                [Value::Integer(status)] => MockStep { status: *status, body: None },
+                [Value::Integer(status), Value::String(body)] => MockStep {
+                    status: *status,
+                    body: Some(body.clone()),
+                },
+                _ => {
+                    return Err(DefError::Runtime(format!(
+                        "mock.{name} expects (status) or (status, body)"
+                    )))
+                }
+            };
+            mock.then.push(step);
             Ok(Value::Mock(mock))
         }
         "delay" => match args.as_slice() {
@@ -74,8 +145,30 @@ pub(super) fn call_mock_method(
         },
         // Stores a snapshot path for future replay support in `def server`.
         "from_snapshot" => {
-            let path = single_string_arg("mock.from_snapshot", args)?;
-            mock.snapshot_path = Some(path);
+            // Loaded right away, so run, check and `def server` all serve the
+            // same recorded response, and a missing snapshot is reported on
+            // the line that declares the mock.
+            let explicit = match args.as_slice() {
+                [] => None,
+                [Value::String(path)] => Some(path.as_str()),
+                [_] => {
+                    return Err(DefError::Runtime(
+                        "mock.from_snapshot expects a snapshot path string, or no argument \
+                         to use the snapshot recorded for the mock's method and URL"
+                            .to_string(),
+                    ))
+                }
+                _ => {
+                    return Err(DefError::Runtime(format!(
+                        "mock.from_snapshot expects 0 or 1 arguments, got {}",
+                        args.len()
+                    )))
+                }
+            };
+            let snapshot = load_snapshot_for_mock(base_dir, &mock.method, &mock.url, explicit)?;
+            mock.status = snapshot.status;
+            mock.headers = snapshot.headers;
+            mock.body = snapshot.body;
             mock.configured = true;
             Ok(Value::Mock(mock))
         }

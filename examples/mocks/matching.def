@@ -1,0 +1,56 @@
+// Mock matching: route parameters, conditions, and response sequences.
+// The same rules apply in scripts and in `def server`.
+
+def base as const string("https://api.example.com")
+
+// ── Route parameters: /users/:id matches any id ──────────────────────────────
+def any_user as mock(GET, "/users/:id").reply(200, """{"role": "user"}""")
+def admin    as mock(GET, "/users/1").reply(200, """{"role": "admin"}""")   // fixed path wins
+
+// ── Conditions: same route, different answers ────────────────────────────────
+def page_1    as mock(GET, "/users").reply(200, """{"page": 1}""")
+def page_2    as mock(GET, "/users").when_query("page", "2").reply(200, """{"page": 2}""")
+def ana       as mock(POST, "/users").when_json("$.name", "Ana").reply(201, """{"id": 10}""")
+def anyone    as mock(POST, "/users").reply(201, """{"id": 11}""")
+def protected as mock(GET, "/me").reply(401, "missing token")
+def logged_in as mock(GET, "/me").when_header("Authorization", "Bearer secret").reply(200, "Ana")
+
+def mocks as array(any_user, admin, page_1, page_2, ana, anyone, protected, logged_in)
+
+def get as function(path as string) (
+  request(GET).path(base + path).with_mocks(mocks).do()
+)
+
+assert(get("/users/42").json("$.role") == "user", "/users/:id should answer /users/42")
+assert(get("/users/1").json("$.role") == "admin", "/users/1 is more specific than /users/:id")
+assert(get("/users").json("$.page") == 1)
+assert(get("/users?page=2").json("$.page") == 2, ".when_query picks the page-2 mock")
+
+def created as response(
+  request(POST).path(base + "/users").body_from("data/ana.jdef").with_mocks(mocks).do()
+)
+assert(created.json("$.id") == 10, ".when_json should match {\"name\": \"Ana\"}, got {{created.body()}}")
+
+assert(get("/me").status() == 401)
+def me as response(
+  request(GET).path(base + "/me").header("Authorization", "Bearer secret").with_mocks(mocks).do()
+)
+assert(me.body() == "Ana", ".when_header should match the token, got {{me.describe_status()}}")
+
+// ── Sequences: a different response on each call ─────────────────────────────
+// A job that is still running for two polls, then done. The loop below is the
+// code under test: it must keep polling until it gets a 200.
+def job as mock(GET, "/jobs/7")
+  .reply(202, """{"status": "running"}""")
+  .then_reply(202)
+  .then_reply(200, """{"status": "done"}""")
+
+def polls as integer(0)
+def status as integer(0)
+while status != 200 and polls < 10 do (
+  status = request(GET).path(base + "/jobs/7").with_mocks(job).do().status()
+  polls += 1
+)
+assert(status == 200 and polls == 3, "expected done after 3 polls, got {{status}} after {{polls}}")
+
+print("all mock matching assertions passed")

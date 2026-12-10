@@ -44,19 +44,27 @@ for item in items (
   running += item
 )
 
-def user_mock as mock(GET, "https://api.example.com/users/1")
+def user_id as integer(1)
+
+def user_mock as mock(GET, "{{base_url}}/users/{{user_id}}")
   .header("Content-Type", "application/json")
-  .body_from("data/user.json")
-  .reply(200)
+  .reply(200, """{"id": {{user_id}}, "name": "Marcelo", "deleted_at": null}""")
 
 def res as response(
   request(GET)
-    .path(concat(base_url, "/users/1"))
+    .path("{{base_url}}/users/{{user_id}}")
     .with_mocks(user_mock)
     .do()
 )
 
 res.expect(ok)
 res.expect(status == 200)
-assert(res.json("$.id") == 1)
+assert(res.json("$.id") == user_id, "unexpected user: {{res.body()}}")
+assert(res.json("$.deleted_at") == null)
 print("duration: {{res.duration()}}ms")
+
+// strings: methods, + and comparison; \{ keeps a literal brace
+def name as string(res.json("$.name"))
+assert(name.upper() == "MARCELO" and name.len() == 7)
+assert("a" + "b" < "b")
+print("template kept as-is: \{{name}}")

@@ -23,7 +23,10 @@ Executes a `.def` script. HTTP calls are made against the network. Prints errors
 ```bash
 def run workflow.def
 def run workflow.def --param env=staging --param timeout=3000
+def run workflow.def --update-snapshots
 ```
+
+`--update-snapshots` re-records snapshots: `.snapshot()` and `.mock_with_snapshot()` call the API and overwrite their files, and `assert_snapshot()` saves the response instead of comparing. See [Snapshots](requests.md#updating-snapshots).
 
 ## check
 
@@ -78,7 +81,21 @@ def server mocks.def
 def server mocks.def --port 3000
 ```
 
-Matching is by method (case-insensitive) and exact path; the query string is ignored. Mocks may use full URLs (`https://api.example.com/users`) or bare paths (`/users`). An unknown path returns `404 mock not found: GET /path`. The server refuses to start if a mock has no `.reply()`/`.fail()` or if two mocks share the same method and path. See [Mocks](mocks.md) and the [README](../README.md#mock-server) for a full example.
+Requests are matched with the same rules as in scripts: route parameters (`/users/:id`), conditions on query, headers and body (`.when_query`, `.when_header`, `.when_body`, `.when_json`), the most specific mock wins, and response sequences (`.then_reply`) advance with each request. See [Mocks](mocks.md#routes).
+
+```
+Def mock server running at http://localhost:8765
+Loaded mocks:
+  GET  /flaky -> 500, then 200
+  GET  /users -> 200
+  GET  /users [query page=2] -> 200
+  GET  /users/:id -> 200
+  POST /users [json $.name = "Ana"] -> 201
+```
+
+An unknown route returns `404` with the list of available mocks in the body. Requests are handled one at a time, in arrival order.
+
+The server refuses to start if a mock has no `.reply()`/`.fail()`, or if two mocks have the same method, URL and conditions (the second could never answer). See the [README](../README.md#mock-server) for a full example.
 
 ## lsp
 

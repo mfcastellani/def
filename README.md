@@ -60,19 +60,19 @@ cargo run -- run examples/types/integer.def
 
 ## What DefLang Does
 
-- **Typed variables** — `integer`, `float`, `string`, `boolean`, `array`, `tuple`, `datetime`; add `const` for immutable bindings that reject reassignment at runtime; `{{expression}}` interpolation in every string literal; multiline strings with `"""..."""` (auto-dedent); string escape sequences (`\n`, `\t`, `\\`, `\"`, `\{`); `null` for absent values such as a JSON `null` (`res.json("$.deleted_at") == null`)
+- **Typed variables** — `integer`, `float`, `string`, `boolean`, `array`, `tuple`, `datetime`; string methods (`len`, `upper`, `lower`, `trim`, `contains`, `starts_with`, `split`, `replace`, `substring`, `to_integer`, …), `+` concatenation and `<`/`>` comparison for strings; add `const` for immutable bindings that reject reassignment at runtime; `{{expression}}` interpolation in every string literal; multiline strings with `"""..."""` (auto-dedent); string escape sequences (`\n`, `\t`, `\\`, `\"`, `\{`); `null` for absent values such as a JSON `null` (`res.json("$.deleted_at") == null`)
 - **Fluent HTTP client** — build requests with `.path()`, `.header()`, `.body_from()`, `.do()`; inspect responses with `.status()`, `.json()`, `.expect()`
 - **Assertions with messages** — `assert(cond)` or `assert(cond, "message")`; the message supports `{{...}}`, so CI logs show the actual value: `assertion failed: POST /users should return 201, got 409 Conflict`
 - **Control flow** — `if`/`else`, `for`, `while do`, `match`, user-defined functions; `range(1..10)` for integer ranges
 - **Retry and backoff** — `retries(n)` with `fixed`, `linear`, or `exponential` backoff and per-attempt `timeout`
-- **Mocks** — intercept HTTP calls with pre-configured responses for testing and offline workflows; run `def server mocks.def` to expose mocks as a real local HTTP server
+- **Mocks** — intercept HTTP calls with pre-configured responses: route parameters (`/users/:id`), conditions on query, headers and body (`.when_query`, `.when_json`, …), response sequences (`.reply(500).then_reply(200)`), and recorded responses (`.from_snapshot()`); run `def server mocks.def` to expose them as a real local HTTP server
 - **File templates** — `.hdef` (headers), `.qdef` (query strings), `.jdef` (JSON body), `.tdef` (text body), `.xdef` (XML body) with `{{variable}}` substitution
 - **Imports** — split workflows into modules; share helpers across files
 - **Environment variables** — load defaults from `.edef` files, override with system env
 - **CLI parameters** — pass typed values at runtime with `--param KEY=VALUE`
 - **Dry-run mode** — `def check` validates the full script without touching the network; mocks and saved snapshots answer requests offline so assertions on them are checked too
 - **JSON path** — extract and assert on response fields with `res.json("$.user.name")`
-- **Snapshot assertions** — save a response baseline with `.snapshot()` and validate structural consistency on every run with `res.assert_snapshot()`
+- **Snapshots** — record real responses with `.snapshot()` (stable file names, JSON/XML/HTML/text), replay them offline with `.mock_with_snapshot()`, check structure with `res.assert_snapshot()` (JSON and XML, with ignored paths like `"$.updated_at"`), and re-record with `def run --update-snapshots`
 - **HTML support** — query HTML responses with CSS selectors (`res.html()`, `res.html_all()`, `res.html_attr()`), regex matching (`res.body_matches()`), and submit forms with `.form_from()` and `.fdef` files
 - **XML support** — query XML responses with a path syntax (`res.xml()`, `res.xml_all()`, `res.xml_attr()`, `res.xml_attr_all()`, `res.xml_exists()`, `res.xml_count()`), namespace-qualified paths for SOAP-style documents (`res.xml_ns()`), and send XML request bodies with `.type(XML)` or `.xdef` files
 - **Text files** — read, write, and append text files with `file(READ|WRITE|APPEND)`; line-by-line iteration with `eof()` and `read_line()`, or whole-file with `read_all()`
@@ -97,56 +97,50 @@ The built-in `def help <topic>` command also covers everything above from the te
 
 ## Mock Server
 
-`def server` turns any `.def` file into a running HTTP server. Every mock declared at the top level becomes an endpoint:
+`def server` turns any `.def` file into a running HTTP server. Every mock declared at the top level becomes an endpoint, with the same matching rules as in scripts:
 
 ```bash
 def server mocks.def
 def server mocks.def --port 3000
 ```
 
+```def
+// route parameter: any id
+def any_user as mock(GET, "/users/:id")
+  .reply(200, """{"id": 0, "name": "someone"}""")
+
+// same route, different answers depending on the request
+def users       as mock(GET, "/users").reply(200, """[{"id": 1}]""")
+def users_page2 as mock(GET, "/users").when_query("page", "2").reply(200, "[]")
+def duplicate   as mock(POST, "/users").when_json("$.name", "duplicate").fail(409)
+def create_user as mock(POST, "/users").reply(201, """{"id": 3}""")
+
+// a different response on each call: running, running, then done
+def job as mock(GET, "/jobs/42")
+  .reply(202, """{"status": "running"}""")
+  .then_reply(202)
+  .then_reply(200, """{"status": "done"}""")
+
+// a real response recorded earlier with .snapshot(), served as-is
+def post as mock(GET, "/posts/1")
+  .from_snapshot("snapshots/get-jsonplaceholder-typicode-com-posts-1")
+```
+
 ```
 Def mock server running at http://localhost:8765
 Loaded mocks:
-  DELETE /users/1 -> 204
-  GET    /health  -> 200
-  GET    /users   -> 200
-  POST   /users   -> 201
+  GET  /jobs/42 -> 202, then 202, then 200
+  GET  /posts/1 -> 200
+  GET  /users -> 200
+  GET  /users [query page=2] -> 200
+  GET  /users/:id -> 200
+  POST /users -> 201
+  POST /users [json $.name = "duplicate"] -> 409
 
 Listening on 0.0.0.0:8765 — press Ctrl+C to stop
 ```
 
-Each request is logged: `[127.0.0.1:54321] GET /users -> 200 (1ms)`
-
-**Mocks file example** (`examples/server/mocks.def`):
-
-```def
-def list_users as mock(GET, "/users")
-  .header("Content-Type", "application/json")
-  .reply(200, """
-[
-  {"id": 1, "name": "Marcelo"},
-  {"id": 2, "name": "Ana"}
-]
-""")
-
-def create_user as mock(POST, "/users")
-  .header("Content-Type", "application/json")
-  .reply(201, """{"id": 3, "name": "Nicolas"}""")
-
-def slow_report as mock(GET, "/reports")
-  .delay(300)
-  .reply(200, """{"generated": true}""")
-```
-
-**Matching rules:**
-- Method match is case-insensitive
-- Path match is exact; query string is ignored
-- Full URLs (`https://api.example.com/users`) and paths (`/users`) both work
-- Unknown path → `404 mock not found: GET /path`
-
-**Startup validation:**
-- Mock without `.reply()` or `.fail()` → error
-- Two mocks with the same method + path → error
+Each request is logged (`[127.0.0.1:54321] GET /users?page=2 -> 200 (0ms)`). When several mocks match, the most specific one answers; an unknown route gets a `404` listing the available mocks. See [Mocks](docs/mocks.md#routes) for routes, conditions and sequences, and `examples/server/mocks.def` for a complete file.
 
 ## Examples
 
@@ -165,8 +159,9 @@ examples/
 ├── body/              # .jdef and .tdef usage (see xml/ for .xdef)
 ├── env/               # .edef usage
 ├── debugging/         # inspect() for request and response
-├── mocks/             # mock HTTP responses for testing
+├── mocks/             # mock HTTP responses: routes (/users/:id), conditions, response sequences
 ├── server/            # def server — standalone mock server examples
+├── snapshot/          # .snapshot(), .mock_with_snapshot(), and mocks served from recordings
 ├── text_files/        # file type — read, write, and append text files
 └── jsonplaceholder/   # end-to-end workflow against a real API
 ```

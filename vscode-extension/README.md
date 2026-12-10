@@ -21,7 +21,9 @@ live-as-you-type diagnostics (same checks as `def check`, just running continuou
     distinctly, ahead of the plain `def` keyword rule.
   - `NAME as TYPE` (`parameter-declaration`) covers function parameters like `a as integer`.
   - Double-quoted and triple-quoted (`"""..."""`) strings both support `{{expr}}`
-    interpolation via a shared `interpolation` rule.
+    interpolation via a shared `interpolation` rule; `\{` (a literal brace, which keeps
+    `\{{` from starting a placeholder) is highlighted as an escape in both.
+  - `true`, `false` and `null` are highlighted as language constants.
   - Bare all-caps words (`GET`, `POST`, `READ`, ...) are highlighted as language constants
     since the lexer treats them as plain identifiers, not reserved words.
 - `src/extension.ts` — the language client. Reads `def.serverPath` (default `def`, found on

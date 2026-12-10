@@ -42,6 +42,31 @@ pub(super) fn call_array_method(
 
             get_array_index(Value::Array(items), args[0].clone())
         }
+        "join" => {
+            // Strings are joined as-is; other values the way print shows them.
+            let separator = match args.as_slice() {
+                [Value::String(separator)] => separator.clone(),
+                [] => String::new(),
+                [_] => {
+                    return Err(DefError::Runtime(
+                        "array.join expects a string separator".to_string(),
+                    ))
+                }
+                _ => {
+                    return Err(DefError::Runtime(format!(
+                        "array.join expects 0 or 1 arguments, got {}",
+                        args.len()
+                    )))
+                }
+            };
+            Ok(Value::String(
+                items
+                    .iter()
+                    .map(super::values::printable_value)
+                    .collect::<Vec<_>>()
+                    .join(&separator),
+            ))
+        }
         "push" => {
             if args.len() != 1 {
                 return Err(DefError::Runtime(format!(
@@ -133,9 +158,16 @@ pub(super) fn call_tuple_method(
 }
 
 pub(super) fn get_array_index(object: Value, index: Value) -> DefResult<Value> {
+    if let Value::String(s) = &object {
+        let Value::Integer(index) = index else {
+            return Err(DefError::Runtime("string index must be an integer".to_string()));
+        };
+        return super::strings::string_index(s, index);
+    }
+
     let Value::Array(items) = object else {
         return Err(DefError::Runtime(
-            "index access is only available on array values".to_string(),
+            "index access is only available on array and string values".to_string(),
         ));
     };
 

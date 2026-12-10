@@ -2,11 +2,14 @@
 // Demonstrates response.assert_snapshot() for detecting structural changes
 // in API responses over time.
 //
-// First run: .snapshot() saves the response to snapshots/.
+// First run: .snapshot() saves the response to
+//            snapshots/get-api-example-com-users-1.*
 // Every run:  assert_snapshot() validates that the current response matches
 //             the saved structure — same status, same JSON field types.
 //
-// Values can change freely; types and field names cannot.
+// Values can change freely; types and field names cannot, unless the path is
+// passed to assert_snapshot(...) to be ignored. To re-record the baseline:
+//   def run snapshot_assertion.def --update-snapshots
 
 def user_mock as mock(GET, "https://api.example.com/users/1")
   .header("Content-Type", "application/json")
@@ -25,6 +28,20 @@ def res as response(
 // Passes when field types match; fails when a field changes type,
 // disappears, or a new unexpected field appears.
 res.assert_snapshot()
+
+// A newer version of the API: "deleted" became a date, "score" became a
+// string and a new "last_login" field appeared. The plain assert would fail;
+// ignoring the paths that may legitimately change makes it pass.
+def v2_mock as mock(GET, "https://api.example.com/users/1")
+  .header("Content-Type", "application/json")
+  .reply(200, """{"id": 7, "name": "Ana", "active": false, "score": "9.5",
+    "address": {"city": "Rio"}, "roles": ["user"],
+    "deleted": "2026-02-01", "last_login": "2026-03-01"}""")
+
+def v2 as response(
+  request(GET).path("https://api.example.com/users/1").with_mocks(v2_mock).do()
+)
+v2.assert_snapshot("$.deleted", "$.score", "$.last_login")
 
 def user_id as integer(res.json("$.id"))
 def user_name as string(res.json("$.name"))

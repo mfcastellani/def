@@ -109,3 +109,55 @@ fn invalid_placeholder_expression_is_a_parse_error() {
         )
     );
 }
+
+#[test]
+fn literal_only_positions_explain_that_interpolation_is_not_allowed() {
+    for (source, what) in [
+        ("def m as imported(\"{{d}}/mod\")", "the import path"),
+        ("def e as envvars(\"{{d}}/x.edef\")", "the env file path"),
+        ("def s as string(match \"7\" ( \"{{id}}\" => \"ok\", _ => \"no\" ))", "a match pattern"),
+        ("def m as mock(\"{{x}}\", \"https://a.example/\")", "the HTTP method in mock(...)"),
+    ] {
+        let error = parse_error(source);
+        assert_eq!(
+            error,
+            DefError::Parse(format!(
+                "{what} must be a plain string literal at line 1: {{{{...}}}} interpolation is not allowed here"
+            )),
+            "source: {source}"
+        );
+    }
+    let error = interpret_error("def r as request(\"{{x}}\")", ".");
+    assert!(
+        matches!(&error, DefError::Runtime(m) if m.contains("{{...}} interpolation is not allowed here")),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn interpolates_in_every_value_position() {
+    let value = run(
+        r#"
+def id as integer(7)
+def name as string("Ana")
+def a as string("x")
+a = "renamed {{name}}"
+a += " #{{id + 1}}"
+assert(a == "renamed Ana #8")
+def greet as function(who as string) ( "hi {{who}}!" )
+assert(greet("{{name}}") == "hi Ana!")
+assert(array("{{id}}") == array("7"))
+assert(tuple("X", "{{id}}").value() == "7")
+assert(match id ( 7 => "seven:{{id}}", _ => "?" ) == "seven:7")
+assert(match "{{id}}" ( "7" => true, _ => false ))
+assert(from_cmd_param("missing", "default-{{id}}") == "default-7")
+def m as mock(GET, "https://a.example/u/{{id}}").header("X-User", "{{name}}").reply(200, "hi {{name}}")
+def res as response(request(GET).path("https://a.example/u/{{id}}").query_string("q", "{{name}}").with_mocks(m).do())
+assert(res.body() == "hi Ana")
+assert(res.header("X-User") == "Ana")
+res.expect(body == "hi {{name}}")
+assert(true)
+"#,
+    );
+    assert_eq!(value, Value::Boolean(true));
+}

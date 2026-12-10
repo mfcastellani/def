@@ -113,29 +113,6 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
     }
 }
 
-pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefResult<Value> {
-    match name {
-        "from_env_var" => {
-            if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
-                    "from_env_var expects 1 argument, got {}",
-                    args.len()
-                )));
-            }
-            let Value::String(var_name) = &args[0] else {
-                return Err(DefError::Runtime(
-                    "from_env_var expects a string argument".to_string(),
-                ));
-            };
-            std::env::var(var_name).map(Value::String).map_err(|_| {
-                DefError::Runtime(format!("environment variable '{var_name}' is not set"))
-            })
-        }
-        _ => Err(DefError::Runtime(format!(
-            "undefined string method '{name}' on value {s:?}"
-        ))),
-    }
-}
 
 /// Floats always show a decimal part (`3.0`, not `3`), so they are never
 /// mistaken for integers in output and error messages.
@@ -160,7 +137,7 @@ pub(super) fn printable_value(value: &Value) -> String {
 
 /// A value written the way it would appear in DefLang source: strings are
 /// quoted and escaped, collections show their elements recursively.
-pub(super) fn literal_value(value: &Value) -> String {
+pub(crate) fn literal_value(value: &Value) -> String {
     match value {
         Value::Integer(value) => value.to_string(),
         Value::Float(value) => format_float(*value),
@@ -340,6 +317,19 @@ pub(super) fn evaluate_numeric_binary(
     }
 
     match (left, right) {
+        (Value::String(left), Value::String(right)) if operator == BinaryOperator::Add => {
+            Ok(Value::String(left + &right))
+        }
+        (left @ Value::String(_), right) | (left, right @ Value::String(_))
+            if operator == BinaryOperator::Add =>
+        {
+            Err(DefError::Runtime(format!(
+                "cannot add {} and {}: + joins two strings; convert the other value \
+                 with to_string() or use interpolation, e.g. \"{{{{a}}}}{{{{b}}}}\"",
+                describe_value(&left),
+                describe_value(&right)
+            )))
+        }
         (Value::Integer(left), Value::Integer(right)) => {
             let value = match operator {
                 BinaryOperator::Add => checked_integer(left.checked_add(right), left, "+", right)?,
@@ -494,30 +484,42 @@ pub(super) fn evaluate_unary(operator: UnaryOperator, value: Value) -> DefResult
     }
 }
 
+/// `>`, `<`, `>=`, `<=`. Numbers compare by value (integers exactly, mixed
+/// integer/float as floats); strings compare lexicographically by Unicode
+/// code point, so "B" < "a" and "10" < "9".
 pub(super) fn evaluate_numeric_comparison(
     left: Value,
     operator: BinaryOperator,
     right: Value,
 ) -> DefResult<Value> {
-    let (left, right) = match (left, right) {
-        (Value::Integer(left), Value::Integer(right)) => (left as f64, right as f64),
-        (Value::Float(left), Value::Float(right)) => (left, right),
-        (Value::Integer(left), Value::Float(right)) => (left as f64, right),
-        (Value::Float(left), Value::Integer(right)) => (left, right as f64),
+    use std::cmp::Ordering;
+
+    let ordering: Option<Ordering> = match (&left, &right) {
+        (Value::Integer(l), Value::Integer(r)) => Some(l.cmp(r)),
+        (Value::Float(l), Value::Float(r)) => l.partial_cmp(r),
+        (Value::Integer(l), Value::Float(r)) => (*l as f64).partial_cmp(r),
+        (Value::Float(l), Value::Integer(r)) => l.partial_cmp(&(*r as f64)),
+        (Value::String(l), Value::String(r)) => Some(l.cmp(r)),
         _ => {
-            return Err(DefError::Runtime(
-                "comparison operators >, <, >=, and <= currently support only integer and float values"
-                    .to_string(),
-            ));
+            return Err(DefError::Runtime(format!(
+                "comparison operators >, <, >=, and <= need two numbers or two strings, got {} and {}",
+                describe_value(&left),
+                describe_value(&right)
+            )));
         }
     };
 
+    // NaN is unordered: every comparison with it is false.
+    let Some(ordering) = ordering else {
+        return Ok(Value::Boolean(false));
+    };
+
     let result = match operator {
-        BinaryOperator::Greater => left > right,
-        BinaryOperator::GreaterEqual => left >= right,
-        BinaryOperator::Less => left < right,
-        BinaryOperator::LessEqual => left <= right,
-        _ => unreachable!("expected numeric comparison operator"),
+        BinaryOperator::Greater => ordering == Ordering::Greater,
+        BinaryOperator::GreaterEqual => ordering != Ordering::Less,
+        BinaryOperator::Less => ordering == Ordering::Less,
+        BinaryOperator::LessEqual => ordering != Ordering::Greater,
+        _ => unreachable!("expected comparison operator"),
     };
 
     Ok(Value::Boolean(result))
@@ -551,6 +553,7 @@ pub(super) fn default_value_for_type(type_annotation: &Type) -> Value {
             url: String::new(),
             namespaces: Vec::new(),
             stub: false,
+            snapshot_name: None,
         }),
     }
 }

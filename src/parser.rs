@@ -15,6 +15,15 @@ pub struct Parser {
     parsing_block_header: bool,
 }
 
+/// Error for a `{{...}}` string in a position that needs a plain literal
+/// (import paths, env file paths, match patterns, HTTP methods): those are
+/// resolved before the script runs, or are constants.
+fn literal_only_error(what: &str, line: usize) -> DefError {
+    DefError::Parse(format!(
+        "{what} must be a plain string literal at line {line}: {{{{...}}}} interpolation is not allowed here"
+    ))
+}
+
 /// Removes an " at line N" reference from an error message.
 fn strip_line_reference(message: &str) -> String {
     let Some(start) = message.find(" at line ") else {
@@ -200,6 +209,9 @@ impl Parser {
                 let method = match self.advance() {
                     Token::Identifier(m) => m.to_ascii_uppercase(),
                     Token::String(m) => m.to_ascii_uppercase(),
+                    Token::Template(_) => {
+                        return Err(literal_only_error("the HTTP method in mock(...)", self.current_line))
+                    }
                     token => return Err(DefError::Parse(format!(
                         "expected HTTP method in mock(...) at line {}, found {token}",
                         self.current_line
@@ -283,6 +295,7 @@ impl Parser {
         self.consume(&Token::LeftParen, "expected '(' after 'imported'")?;
         let path = match self.advance() {
             Token::String(path) => path,
+            Token::Template(_) => return Err(literal_only_error("the import path", self.current_line)),
             token => {
                 return Err(DefError::Parse(format!(
                     "expected import path string at line {}, found {token}",
@@ -299,6 +312,7 @@ impl Parser {
         self.consume(&Token::LeftParen, "expected '(' after 'envvars'")?;
         let path = match self.advance() {
             Token::String(path) => path,
+            Token::Template(_) => return Err(literal_only_error("the env file path", self.current_line)),
             token => {
                 return Err(DefError::Parse(format!(
                     "expected env file path string at line {}, found {token}",
@@ -638,6 +652,9 @@ impl Parser {
                 let method = match self.advance() {
                     Token::Identifier(m) => m.to_ascii_uppercase(),
                     Token::String(m) => m.to_ascii_uppercase(),
+                    Token::Template(_) => {
+                        return Err(literal_only_error("the HTTP method in mock(...)", self.current_line))
+                    }
                     token => return Err(DefError::Parse(format!(
                         "expected HTTP method in mock(...) at line {}, found {token}",
                         self.current_line
@@ -868,6 +885,7 @@ impl Parser {
             Token::Boolean(value) => Ok(MatchPattern::Boolean(value)),
             Token::Null => Ok(MatchPattern::Null),
             Token::Identifier(name) if name == "_" => Ok(MatchPattern::Wildcard),
+            Token::Template(_) => Err(literal_only_error("a match pattern", self.current_line)),
             token => Err(DefError::Parse(format!(
                 "expected match pattern at line {}, found {token}",
                 self.current_line

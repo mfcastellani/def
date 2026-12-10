@@ -47,7 +47,7 @@ Default values when declared without an initializer:
 | `datetime` | current system date and time         |
 | `response` | status `0`, empty body, no headers   |
 
-Arithmetic operators (`+`, `-`, `*`, `/`, `%`) and compound assignments (`+=`, `-=`) work on `integer` and `float` only. String concatenation uses `concat(...)`; array mutation uses `push(...)`.
+Arithmetic operators (`+`, `-`, `*`, `/`, `%`) and compound assignments (`+=`, `-=`) work on `integer` and `float`. `+` and `+=` also join two strings (see [string](#string)); array mutation uses `push(...)`.
 
 Division always produces a `float`, even between two integers (`7 / 2` is `3.5`, `6 / 3` is `2.0`). To get an integer back, call `to_integer()` on the result, which truncates toward zero:
 
@@ -103,7 +103,7 @@ String literals support escape sequences:
 
 #### Interpolation
 
-Every string literal — in `print`, variable initializers, function arguments, request paths, mock bodies, multiline strings — supports `{{expression}}` placeholders. Any valid Def expression works inside `{{...}}`, and the value is formatted the same way `print` shows it:
+String literals used as values — in `print`, variable initializers and assignments, function arguments, arrays and tuples, `match` results, conditions, request paths, headers and query strings, file paths, mock URLs and bodies, `assert` messages, multiline strings — support `{{expression}}` placeholders. Any valid Def expression works inside `{{...}}`, and the value is formatted the same way `print` shows it:
 
 ```def
 def id   as integer(42)
@@ -121,6 +121,7 @@ print("next page: {{id + 1}}")
 - To write a string literal inside a placeholder, escape its quotes: `"{{concat(name, \"!\")}}"`.
 - To keep a literal `{{` in a string (for example a template you send as-is), escape the first brace: `"\{{name}}"` produces `{{name}}`.
 - An opening `{{` without a closing `}}` is a lexer error.
+- A few positions need a **plain** string literal, because they are resolved before the script runs or are constants: `imported("path")`, `envvars("path")`, `match` patterns, and the HTTP method in `request(...)` / `mock(...)`. A `{{...}}` there is reported as an error that says so.
 
 `{{variable}}` placeholders inside template **files** (`.jdef`, `.hdef`, `.qdef`, `.tdef`, `.xdef`, `.fdef`) are a separate mechanism: they are filled from `with_var(...)`, not from the scope. See [Template Variables](requests.md#template-variables).
 
@@ -152,6 +153,59 @@ def body as string("""
   """)
 // {"id": 7, "tags": {"vip": true}}
 ```
+
+#### Methods
+
+Strings are immutable: every method returns a new value. Lengths and positions count **characters**, not bytes, so accented text works as expected (`"São Paulo".len()` is `9`).
+
+```def
+def city as string("  São Paulo  ".trim())
+
+assert(city.len() == 9)
+assert(city.upper() == "SÃO PAULO")
+assert(city.contains("Paulo"))
+assert(city.starts_with("São"))
+assert(city.index_of("Paulo") == 4)
+assert(city.substring(0, 3) == "São")
+assert(city[1] == "ã")
+
+def parts as array
+parts = "a,b,c".split(",")                // ["a", "b", "c"]
+assert(parts.join(" | ") == "a | b | c")
+```
+
+| Method                   | Returns   | Description |
+|--------------------------|-----------|-------------|
+| `len()`                  | `integer` | Number of characters |
+| `is_empty()`             | `boolean` | True for `""` |
+| `upper()` / `lower()`    | `string`  | Upper/lower case (Unicode-aware: `"ç".upper()` is `"Ç"`) |
+| `trim()`                 | `string`  | Remove leading and trailing whitespace |
+| `trim_start()` / `trim_end()` | `string` | Remove whitespace from one side |
+| `contains(text)`         | `boolean` | True when `text` appears in the string |
+| `starts_with(text)` / `ends_with(text)` | `boolean` | Prefix / suffix test |
+| `index_of(text)`         | `integer` | Character position of the first occurrence, `-1` if absent |
+| `replace(from, to)`      | `string`  | Replace **every** occurrence of `from` (must not be empty) |
+| `split(separator)`       | `array`   | Split into strings; `split("")` splits into characters |
+| `substring(start)` / `substring(start, end)` | `string` | Characters from `start` (inclusive) to `end` (exclusive, default: the end) |
+| `repeat(n)`              | `string`  | The string repeated `n` times (`n >= 0`) |
+| `to_integer()`           | `integer` | Parse an integer, ignoring surrounding whitespace; error if invalid |
+| `to_float()`             | `float`   | Parse a number, ignoring surrounding whitespace; error if invalid |
+| `from_env_var(name)`     | `string`  | Value of an environment variable (see [Environment Variables](envvars.md)) |
+
+`string[n]` returns the character at position `n` as a one-character string. Positions start at `0`; an index or `substring` range outside the string is a runtime error.
+
+#### Concatenation and comparison
+
+`+` joins two strings, and `+=` appends to a string variable:
+
+```def
+def name as string("Mar" + "celo")
+name += " Castellani"
+```
+
+`+` only joins strings: `"id: " + 5` is an error that suggests `5.to_string()` or interpolation (`"id: {{id}}"`), so a number is never turned into text by accident. `concat(a, b, ...)` keeps working.
+
+`<`, `>`, `<=`, `>=` compare strings lexicographically by Unicode code point: `"apple" < "banana"`, and uppercase letters sort before lowercase ones (`"B" < "a"`). Numeric text compares as text (`"10" < "9"`), so convert it with `to_integer()` first when you mean numbers.
 
 ### boolean
 
@@ -194,6 +248,7 @@ print(names[1])
 | `is_empty()`      | `boolean` | True when the array has no elements |
 | `get(index)`      | element   | Element at zero-based index         |
 | `push(value)`     | —         | Append a value                      |
+| `join(separator)` | `string`  | Join the elements with `separator` (default `""`); strings as-is, other values as `print` shows them |
 
 Index access via `array[n]` is also supported.
 
@@ -241,7 +296,7 @@ Setter methods (`hour()`, `minute()`, `second()`, `day()`, `month()`, `year()`) 
 
 Comparison operators:
 - `==` and `!=` — any type. Values of different types are never equal (`1 != "1"`), except numbers: `integer` and `float` compare by value, so `1 == 1.0` and `6 / 3 == 2` are `true`. Arrays and tuples compare element by element with the same rule.
-- `>`, `<`, `>=`, `<=` — `integer` and `float` only (mixing them is allowed)
+- `>`, `<`, `>=`, `<=` — two numbers (`integer` and `float` can be mixed) or two strings (lexicographic order)
 
 Boolean operators:
 - `and` — true when both operands are true
@@ -289,10 +344,12 @@ print("items: {{items}}")        // items: [10, 20, 30]
 delay(500)
 ```
 
-`concat(a, b, ...)` joins two or more strings:
+`concat(a, b, ...)` joins two or more strings — the same as `a + b + ...`; [interpolation](#interpolation) is usually the most readable:
 
 ```def
-def url as string(concat(base, "/users/", id))
+def url as string(concat(base, "/users/", id))   // all three build the same string
+def url as string(base + "/users/" + id)
+def url as string("{{base}}/users/{{id}}")
 ```
 
 ## Conditionals and Scope

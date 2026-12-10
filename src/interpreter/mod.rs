@@ -21,6 +21,9 @@ mod files;
 mod functions;
 mod http;
 mod mock;
+mod mock_match;
+mod snapshots;
+mod strings;
 mod values;
 
 use collections::{
@@ -32,17 +35,19 @@ use datetime::{call_datetime_method, is_datetime_setter};
 use functions::request_value_from_initializer;
 use http::{
     apply_request_method, apply_response_xml_ns, call_response_method, new_request_value,
-    RequestMethodResult,
+    RequestContext, RequestMethodResult,
 };
-use mock::call_mock_method;
+use mock::{call_mock_method, next_mock_id};
+pub(crate) use mock_match::{next_mock_step, select_mock, MockCalls, MockRequest};
+use strings::call_string_method;
 use values::{
-    apply_assignment_operator, call_float_method, call_integer_method, call_string_method,
+    apply_assignment_operator, call_float_method, call_integer_method,
     coerce_assignment, coerce_value_to_type, default_value_for_type, evaluate_boolean_binary,
     evaluate_numeric_binary, evaluate_numeric_comparison, evaluate_unary, is_valid_tuple_value,
     describe_value, pattern_matches, printable_value, values_equal,
 };
 
-pub(crate) use values::{resolve_import_path, undefined_identifier_message};
+pub(crate) use values::{literal_value, resolve_import_path, undefined_identifier_message};
 
 pub(super) struct ScopeFrame {
     pub(super) vars: HashMap<String, Value>,
@@ -73,6 +78,10 @@ pub struct Interpreter {
     params: HashMap<String, String>,
     file_states: HashMap<String, FileState>,
     dry_run_skipped: Vec<String>,
+    /// Call count per mock id, for response sequences (`.then_reply(...)`).
+    mock_calls: MockCalls,
+    /// `def run --update-snapshots`.
+    update_snapshots: bool,
 }
 
 impl Default for Interpreter {
@@ -88,6 +97,8 @@ impl Default for Interpreter {
             params: HashMap::new(),
             file_states: HashMap::new(),
             dry_run_skipped: Vec::new(),
+            mock_calls: MockCalls::new(),
+            update_snapshots: false,
         }
     }
 }
@@ -112,6 +123,13 @@ impl Interpreter {
 
     pub fn with_dry_run(mut self, dry_run: bool) -> Self {
         self.dry_run = dry_run;
+        self
+    }
+
+    /// `def run --update-snapshots`: `.snapshot()` and `.mock_with_snapshot()`
+    /// re-record, and `assert_snapshot()` saves the response instead of comparing.
+    pub fn with_update_snapshots(mut self, update: bool) -> Self {
+        self.update_snapshots = update;
         self
     }
 
@@ -514,6 +532,7 @@ impl Interpreter {
         let mut module = Interpreter::with_base_dir(base_dir)
             .with_source_file(path_str)
             .with_dry_run(self.dry_run)
+            .with_update_snapshots(self.update_snapshots)
             .with_params(self.params.clone());
         module.interpret(&program)?;
 
@@ -615,6 +634,7 @@ impl Interpreter {
                     return Err(DefError::Runtime("mock URL must be a string".to_string()));
                 };
                 Ok(Value::Mock(crate::value::MockValue {
+                    id: next_mock_id(),
                     method: method.clone(),
                     url,
                     status: 0,
@@ -623,7 +643,8 @@ impl Interpreter {
                     vars: Vec::new(),
                     delay_ms: 0,
                     configured: false,
-                    snapshot_path: None,
+                    conditions: Vec::new(),
+                    then: Vec::new(),
                 }))
             }
             Expression::Identifier(name) => {
@@ -927,7 +948,9 @@ impl Interpreter {
             Value::RequestHandle(_) | Value::Request(_) => {
                 self.call_request_method(object, name, values)
             }
-            Value::Response(response) => call_response_method(response, name, values, &self.base_dir),
+            Value::Response(response) => {
+                call_response_method(response, name, values, &self.base_dir, self.update_snapshots)
+            }
             Value::Array(items) => call_array_method(items, name, values),
             Value::Tuple { key, value } => call_tuple_method(key, *value, name, values),
             Value::DateTime(value) => call_datetime_method(value, name, values),
@@ -982,7 +1005,13 @@ impl Interpreter {
                     )));
                 };
 
-                let result = apply_request_method(request, name, args, &base_dir, self.dry_run)?;
+                let mut ctx = RequestContext {
+                    base_dir: &base_dir,
+                    dry_run: self.dry_run,
+                    update_snapshots: self.update_snapshots,
+                    mock_calls: &mut self.mock_calls,
+                };
+                let result = apply_request_method(request, name, args, &mut ctx)?;
                 Ok(match result {
                     RequestMethodResult::Request => Value::RequestHandle(request_name),
                     RequestMethodResult::Value(value) => value,
@@ -990,7 +1019,13 @@ impl Interpreter {
             }
             Value::Request(mut request) => {
                 let base_dir = self.base_dir.clone();
-                let result = apply_request_method(&mut request, name, args, &base_dir, self.dry_run)?;
+                let mut ctx = RequestContext {
+                    base_dir: &base_dir,
+                    dry_run: self.dry_run,
+                    update_snapshots: self.update_snapshots,
+                    mock_calls: &mut self.mock_calls,
+                };
+                let result = apply_request_method(&mut request, name, args, &mut ctx)?;
                 Ok(match result {
                     RequestMethodResult::Request => Value::Request(request),
                     RequestMethodResult::Value(value) => value,
@@ -1100,7 +1135,6 @@ impl Interpreter {
                             })?;
                             FileState::Read(files::ReaderState {
                                 reader: BufReader::new(file),
-                                eof: false,
                             })
                         }
                         FileMode::Write => {
@@ -1140,11 +1174,18 @@ impl Interpreter {
                         args.len()
                     )));
                 }
-                let state = self.file_states.get(var_name).ok_or_else(|| {
+                let state = self.file_states.get_mut(var_name).ok_or_else(|| {
                     DefError::Runtime(format!("file '{var_name}' is not open; call .open() first"))
                 })?;
                 match state {
-                    FileState::Read(rs) => Ok(Value::Boolean(rs.eof)),
+                    // Look ahead instead of waiting for a read to come back
+                    // empty, so `while not f.eof() do ( f.read_line() )` stops
+                    // right after the last line.
+                    FileState::Read(rs) => rs
+                        .reader
+                        .fill_buf()
+                        .map(|buffer| Value::Boolean(buffer.is_empty()))
+                        .map_err(|e| DefError::Runtime(format!("eof error: {e}"))),
                     _ => Err(DefError::Runtime(
                         "file.eof is only available for files opened in READ mode".to_string(),
                     )),
@@ -1167,7 +1208,6 @@ impl Interpreter {
                             DefError::Runtime(format!("read_line error: {e}"))
                         })?;
                         if bytes == 0 {
-                            rs.eof = true;
                             Ok(Value::String(String::new()))
                         } else {
                             if line.ends_with('\n') {
@@ -1201,7 +1241,6 @@ impl Interpreter {
                         rs.reader.read_to_string(&mut content).map_err(|e| {
                             DefError::Runtime(format!("read_all error: {e}"))
                         })?;
-                        rs.eof = true;
                         Ok(Value::String(content))
                     }
                     _ => Err(DefError::Runtime(

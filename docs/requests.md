@@ -38,8 +38,8 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `.timeout(ms, "message")`      | Maximum time per attempt; show `"message"` on failure                  |
 | `.with_mocks(mock_or_array)`   | Intercept matching requests with pre-configured responses              |
 | `.inspect()`                   | Print request details to stdout for debugging; returns self            |
-| `.snapshot()`                  | Save a response snapshot to `snapshots/`; skipped if one already exists        |
-| `.mock_with_snapshot()`        | Replay response from snapshot if it exists; otherwise execute and save it      |
+| `.snapshot()` / `.snapshot("name")` | Save the response to `snapshots/` the first time (see [Snapshots](#snapshots)) |
+| `.mock_with_snapshot()` / `.mock_with_snapshot("name")` | Replay the snapshot if it exists; otherwise execute and save it |
 | `.do()`                        | Send the request and return a `response`                               |
 
 ## Response Methods
@@ -71,7 +71,7 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `xml_ns(prefix, uri)`   | `null`     | registers a namespace prefix for `prefix:tag` path segments; named-variable receiver only |
 | `expect(predicate)`     | `response` | assert a condition; returns self for chaining     |
 | `inspect()`             | `response` | print response details to stdout; returns self    |
-| `assert_snapshot()`     | `response` | assert the response structure matches the saved snapshot; returns self |
+| `assert_snapshot(ignore...)` | `response` | assert the response structure matches its snapshot, skipping the given paths; returns self |
 
 ## Headers
 
@@ -376,34 +376,50 @@ Both methods return `self` and can be chained.
 
 ## Snapshots
 
-`.snapshot()` records the HTTP **response** (status, headers, and body) as files under a `snapshots/` directory next to the script. The snapshot is only created once — if a snapshot for the same method and URL already exists, the call is silently skipped.
+A snapshot is a recorded **response** — status, headers and body — stored as files under `snapshots/` next to the script. Record it once from the real API; then replay it offline (`.mock_with_snapshot()`), serve it from a mock ([`mock(...).from_snapshot()`](mocks.md#responses-from-snapshots)), or check later responses against its structure (`assert_snapshot()`).
+
+`.snapshot()` always sends the request, and saves the response the first time:
 
 ```def
 def res as response(
-  request(POST)
-    .path("https://api.example.com/posts")
-    .body_from("post.jdef")
-    .snapshot()
+  request(GET)
+    .path("https://api.example.com/users")
+    .query_string("page", 2)
+    .snapshot()                 // snapshots/get-api-example-com-users-page-2.*
     .do()
 )
 ```
 
-Files written (only those that have content):
+Later runs leave an existing snapshot untouched (use [`--update-snapshots`](#updating-snapshots) to re-record). `.snapshot()` never compares anything — that is `assert_snapshot()`'s job.
+
+### Names
+
+The name is **stable**: the same request always maps to the same files. It is built from the method, host, path and query parameters (sorted, so their order doesn't matter):
+
+| Request | Snapshot name |
+|---|---|
+| `GET https://api.example.com/users/1` | `get-api-example-com-users-1` |
+| `GET https://api.example.com/users?page=2&sort=name` | `get-api-example-com-users-page-2-sort-name` |
+| `POST https://api.example.com/posts` | `post-api-example-com-posts` |
+
+Names longer than 100 characters are shortened and end with a short hash. When two requests differ only by body or headers (two `POST`s to the same URL, say), give each its own name: `.snapshot("create-ana")`, `.mock_with_snapshot("create-ana")`. Names may use letters, digits, `-`, `_` and `.`.
+
+### Files
 
 | File | Contains |
 |---|---|
-| `snapshots/{name}.sdef` | Response status code |
-| `snapshots/{name}.hdef` | Response headers |
-| `snapshots/{name}.jdef` | Response body (when `Content-Type: application/json`) |
-| `snapshots/{name}.tdef` | Response body (when `Content-Type: text/plain`) |
+| `snapshots/{name}.sdef` | Status code |
+| `snapshots/{name}.hdef` | Headers, one `name: value` per line |
+| `snapshots/{name}.jdef` | Body, when the `Content-Type` is JSON |
+| `snapshots/{name}.xdef` | Body, when the `Content-Type` is XML |
+| `snapshots/{name}.html` | Body, when the `Content-Type` is HTML |
+| `snapshots/{name}.tdef` | Body, any other type |
 
-The name is derived from the HTTP method and URL — for example `POST https://api.example.com/posts` becomes `post-api-example-com-posts-{timestamp}`.
+Headers and body files are only written when there is content. Snapshot files are plain text: commit them, review their diffs, edit them by hand if you need to.
 
-Place `.snapshot()` anywhere in the builder chain before `.do()`. In dry-run mode (`def check`) nothing is written; if a snapshot already exists it is replayed as the response, so assertions on it are checked offline (same for `.mock_with_snapshot()`).
+### Mock with Snapshot
 
-## Mock with Snapshot
-
-`.mock_with_snapshot()` uses the same snapshot files as `.snapshot()`. On the first run it executes the real request and saves the response; on subsequent runs it loads the saved files and returns the response without making any network call.
+`.mock_with_snapshot()` replays an existing snapshot **without any network call**, and records one when it doesn't exist yet:
 
 ```def
 def res as response(
@@ -415,55 +431,78 @@ def res as response(
 )
 ```
 
-Because `.snapshot()` and `.mock_with_snapshot()` share the same file format and naming, they are fully interchangeable: running `.snapshot()` on an endpoint and then switching to `.mock_with_snapshot()` will replay the existing snapshot immediately.
+`.snapshot()` and `.mock_with_snapshot()` use the same names and files, so they are interchangeable.
 
-This is the recommended way to test against third-party pages you don't control (scraping, public demo APIs): their content can change at any time, which would break assertions for reasons unrelated to your workflow. Record the response once, commit the `snapshots/` files, and every run — including `def check` and CI — sees the same response. Delete the snapshot files to record a fresh one. `examples/html/example_com.def` works this way.
+This is the recommended way to test against third-party pages you don't control (scraping, public demo APIs): their content can change at any time, which would break assertions for reasons unrelated to your workflow. Record the response once, commit the `snapshots/` files, and every run — including `def check` and CI — sees the same response. `examples/html/example_com.def` works this way.
+
+### Updating snapshots
+
+```bash
+def run workflow.def --update-snapshots
+```
+
+With `--update-snapshots`, `.snapshot()` and `.mock_with_snapshot()` call the API and overwrite their snapshots, and `assert_snapshot()` saves the current response instead of comparing. Each change is printed (`snapshot: updated snapshots/...`); review the changed files before committing them.
+
+In dry-run mode (`def check`) nothing is ever written: an existing snapshot answers the request, so assertions on it are checked offline.
 
 ## Assert Snapshot
 
-`assert_snapshot()` validates that the current response matches the structure of a previously saved snapshot. It is called on a response value after `.do()`.
+`assert_snapshot()` checks that the response has the same **structure** as its snapshot — values may change, shape may not. It uses the snapshot named after the request (or the name given with `.snapshot("name")` / `.mock_with_snapshot("name")`).
 
 ```def
 def res as response(
   request(GET)
     .path("https://api.example.com/users/1")
-    .snapshot()   // saves the snapshot on first run
+    .snapshot()        // records the baseline on the first run
     .do()
 )
 
-res.assert_snapshot()   // validates structure on every run
+res.assert_snapshot()  // checks the structure on every run
 ```
 
-**What is validated:**
+**What is compared:**
 
-- **Status code** — must match the snapshot exactly.
-- **JSON body structure** — when `Content-Type: application/json`, the field names and types are compared recursively. Values may change freely; types cannot.
-- **Text body** — presence or absence of a body must match the snapshot (both empty or both non-empty).
-
-**JSON structural rules:**
+- **Status code** — must match exactly.
+- **JSON bodies** — field names and value types, recursively. Every array element is checked: elements are compared position by position, and elements beyond the recorded ones are compared with the last recorded element.
+- **XML bodies** — element names, nesting and attribute names. Text and attribute values may change; repeated elements are compared like JSON arrays. Names are compared without namespace prefixes.
+- **HTML and other bodies** — only whether there is a body.
+- **Body type** — a JSON response that becomes XML (or the other way around) fails.
 
 | Change | Result |
 |--------|--------|
-| Field value changes (`"id": 1` → `"id": 2`) | Pass |
-| Field type changes (`"id": 1` → `"id": "abc"`) | Fail |
-| Field removed from response | Fail |
-| Unexpected field added to response | Fail |
+| Value changes (`"id": 1` → `"id": 2`, `<name>Ana</name>` → `<name>Bob</name>`) | Pass |
+| Type changes (`"id": 1` → `"id": "abc"`) | Fail |
+| Field, element or attribute removed | Fail |
+| Unexpected field, element or attribute added | Fail |
 | Array becomes empty (or vice versa) | Fail |
 
-When the assertion fails, the error message identifies the exact path and the type mismatch:
+A failure lists every difference:
 
 ```
-runtime error: assert_snapshot failed: JSON structure changed
-$.user.id: expected number, got string
-$.user.email: missing field "email"
+runtime error: assert_snapshot failed for snapshots/get-api-example-com-users-1:
+  $.user.id: expected number, got string
+  $.user: missing field "email"
 ```
 
-**First run:** if no snapshot exists for the endpoint, `assert_snapshot()` stops the script with an error. Run `.snapshot()` first to create the baseline.
+### Ignoring fields
+
+Some fields legitimately change shape — a timestamp that is sometimes `null`, an optional field, an id that became a string. Pass the paths to skip as arguments:
+
+```def
+res.assert_snapshot("$.updated_at", "$.items[*].created_at")
+```
+
+- For **JSON** bodies, use JSON paths: `$.field`, `$.items[0].id`, `$.items[*].id` (`[*]` matches every element), `$.*.updated_at` (`*` matches any field name).
+- For **XML** bodies, use XML paths: `/user/updated`, `/items/item[*]/price` (or `/items/item/price` — a step without an index matches every repeated element), `/user/@version` for an attribute.
+
+An ignored path is skipped entirely: its type, its presence and everything below it. A path of the wrong kind for the body (`"/user"` for a JSON body) is an error.
+
+**First run:** if the snapshot doesn't exist yet, `assert_snapshot()` stops with an error; record it with `.snapshot()` or run with `--update-snapshots`.
 
 `assert_snapshot()` returns the response, so it can be chained:
 
 ```def
-res.assert_snapshot().expect(ok)
+res.assert_snapshot("$.generated_at").expect(ok)
 ```
 
 ## HTML Responses

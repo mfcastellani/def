@@ -9,6 +9,7 @@ fn json_simple_integer_field() {
         "json",
         vec![Value::String("$.id".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Integer(1));
@@ -21,6 +22,7 @@ fn json_string_field() {
         "json",
         vec![Value::String("$.name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Marcelo".to_string()));
@@ -33,6 +35,7 @@ fn json_nested_field() {
         "json",
         vec![Value::String("$.user.name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Alice".to_string()));
@@ -45,6 +48,7 @@ fn json_array_index() {
         "json",
         vec![Value::String("$.items[0]".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("first".to_string()));
@@ -57,6 +61,7 @@ fn json_array_index_then_field() {
         "json",
         vec![Value::String("$.users[1].name".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::String("Bob".to_string()));
@@ -69,6 +74,7 @@ fn json_boolean_value() {
         "json",
         vec![Value::String("$.active".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(true));
@@ -81,6 +87,7 @@ fn json_null_value() {
         "json",
         vec![Value::String("$.data".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Null);
@@ -93,6 +100,7 @@ fn json_float_value() {
         "json",
         vec![Value::String("$.score".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Float(9.5));
@@ -106,6 +114,7 @@ fn json_root_returns_compact_string() {
         "json",
         vec![Value::String("$".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert!(matches!(result, Value::String(_)));
@@ -118,6 +127,7 @@ fn json_path_not_found_errors() {
         "json",
         vec![Value::String("$.missing".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -133,6 +143,7 @@ fn json_invalid_body_errors() {
         "json",
         vec![Value::String("$.id".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -148,6 +159,7 @@ fn json_invalid_path_errors() {
         "json",
         vec![Value::String("id".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -163,6 +175,7 @@ fn json_invalid_path_empty_field_errors() {
         "json",
         vec![Value::String("$.".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -178,6 +191,7 @@ fn json_invalid_path_unclosed_bracket_errors() {
         "json",
         vec![Value::String("$.items[".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -193,6 +207,7 @@ fn json_invalid_path_empty_index_errors() {
         "json",
         vec![Value::String("$.items[]".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -208,6 +223,7 @@ fn json_invalid_path_non_numeric_index_errors() {
         "json",
         vec![Value::String("$.items[abc]".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -219,7 +235,7 @@ fn json_invalid_path_non_numeric_index_errors() {
 #[test]
 fn json_wrong_arg_count_errors() {
     let error =
-        call_response_method(json_response(r#"{"id":1}"#), "json", vec![], Path::new("."))
+        call_response_method(json_response(r#"{"id":1}"#), "json", vec![], Path::new("."), false)
             .unwrap_err();
     assert!(
         matches!(&error, DefError::Runtime(msg) if msg.contains("response.json expects 1 argument")),
@@ -234,6 +250,7 @@ fn json_non_string_arg_errors() {
         "json",
         vec![Value::Integer(1)],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(
@@ -249,6 +266,7 @@ fn json_exists_returns_true_for_existing_path() {
         "json_exists",
         vec![Value::String("$.id".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(true));
@@ -261,6 +279,7 @@ fn json_exists_returns_false_for_missing_path() {
         "json_exists",
         vec![Value::String("$.missing".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(false));
@@ -273,6 +292,7 @@ fn json_exists_returns_false_for_missing_nested_path() {
         "json_exists",
         vec![Value::String("$.user.email".to_string())],
         Path::new("."),
+        false,
     )
     .unwrap();
     assert_eq!(result, Value::Boolean(false));
@@ -281,7 +301,7 @@ fn json_exists_returns_false_for_missing_nested_path() {
 #[test]
 fn json_exists_wrong_arg_count_errors() {
     let error =
-        call_response_method(json_response(r#"{"id":1}"#), "json_exists", vec![], Path::new("."))
+        call_response_method(json_response(r#"{"id":1}"#), "json_exists", vec![], Path::new("."), false)
             .unwrap_err();
     assert!(
         matches!(&error, DefError::Runtime(msg) if msg.contains("response.json_exists expects 1 argument")),
@@ -296,6 +316,7 @@ fn json_exists_non_string_arg_errors() {
         "json_exists",
         vec![Value::Boolean(true)],
         Path::new("."),
+        false,
     )
     .unwrap_err();
     assert!(

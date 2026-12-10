@@ -36,9 +36,11 @@ fn rejects_non_integer_array_index() {
 
 #[test]
 fn rejects_index_access_on_non_array() {
-    let error = interpret_error("def name as string(\"Marcelo\")\nname[0]", ".");
+    // Strings are indexable since string methods were added; integers are not.
+    let error = interpret_error("def n as integer(42)\nn[0]", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("only available on array"))
+        matches!(&error, DefError::Runtime(message) if message.contains("only available on array and string values")),
+        "{error:?}"
     );
 }
 

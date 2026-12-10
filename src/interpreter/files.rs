@@ -4,7 +4,6 @@ use std::io::{BufReader, BufWriter};
 #[derive(Debug)]
 pub(super) struct ReaderState {
     pub(super) reader: BufReader<File>,
-    pub(super) eof: bool,
 }
 
 #[derive(Debug)]

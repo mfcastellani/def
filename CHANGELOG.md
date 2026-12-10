@@ -1,5 +1,57 @@
 # Changelog
 
+## 0.11.0
+
+### Breaking — snapshot names
+
+- **Snapshot files no longer have a timestamp in their name.** Names are now stable and include the query string: `GET https://api.example.com/users?page=2` is recorded as `snapshots/get-api-example-com-users-page-2.*` (it used to be `get-api-example-com-users-1780446191.*`, shared by every page). Snapshots in the old format are not found anymore. To migrate a project, either rename the files, removing the trailing `-<timestamp>` (and adding `-<name>-<value>` for each query parameter, sorted by name), or delete them and re-record with `def run --update-snapshots`.
+- **XML and HTML bodies get their own files**: `.xdef` and `.html`, instead of `.tdef`.
+
+### Added — snapshots
+
+- **`def run --update-snapshots`** re-records snapshots. `.snapshot()` and `.mock_with_snapshot()` overwrite their files, and `assert_snapshot()` saves the response instead of comparing.
+- **Explicit names**: `.snapshot("create-ana")` / `.mock_with_snapshot("create-ana")`, for requests that differ only by body or headers. `assert_snapshot()` uses the same name.
+- **Ignored paths**: `res.assert_snapshot("$.updated_at", "$.items[*].id")` skips fields whose shape may change. `[*]` matches every array element and `*` any field name; XML bodies take XML paths (`/user/updated`, `/user/@version`).
+- **XML structure comparison**: `assert_snapshot()` checks element names, nesting and attribute names of XML bodies, the way it checks JSON.
+- **Every array element is compared**, not only the first one. Elements beyond the recorded ones are compared with the last recorded element.
+- A failing `assert_snapshot()` lists every difference and names the snapshot it compared against. A body that changed type (JSON → XML, …) is reported as such.
+
+### Added — mocks: routes, conditions, sequences
+
+- **Route parameters**: `mock(GET, "/users/:id")` answers `/users/1`, `/users/42`, …
+- **Conditions**: `.when_query("page", "2")`, `.when_header("Authorization", "Bearer x")`, `.when_body("text")` and `.when_json("$.user.name", "Ana")`. A query string in the mock URL (`/users?page=2`) works like `.when_query`. Several mocks can now share a route.
+- **The most specific mock answers**: more conditions first, then fewer route parameters, then a mock with a host over a bare path, then the first declared.
+- **Response sequences**: `.reply(500).then_reply(200, "ok")` answers 500 the first time and 200 from then on (`.then_fail` is an alias). The state is per mock, also under `def check` and `def server`.
+- **`def server`**: lists conditions and sequences at startup, answers unknown routes with a `404` that lists the available mocks, and only rejects mocks that have the same method, URL *and* conditions.
+
+### Changed — mock matching
+
+- Scripts and `def server` now share one set of matching rules. In scripts, a mock used to match only the exact URL string. It now matches by path, so `mock(GET, "/users")` also answers `https://api.example.com/users`, and a request with a query string (`/users?page=1`) is answered by a mock without conditions on the query. A mock written as a full URL still only answers its own host. Unmatched requests still go to the network.
+
+### Added — strings
+
+- **String methods**: `len()`, `is_empty()`, `upper()`, `lower()`, `trim()`, `trim_start()`, `trim_end()`, `contains()`, `starts_with()`, `ends_with()`, `index_of()`, `replace()`, `split()`, `substring()`, `repeat()`, `to_integer()`, `to_float()`. Lengths and positions count characters, not bytes (`"São Paulo".len()` is `9`).
+- **`s[n]`** returns the character at position `n`.
+- **`+` and `+=` join strings.** Mixing a string and a number with `+` is an error that suggests `to_string()` or interpolation.
+- **`<`, `>`, `<=`, `>=` compare strings** lexicographically.
+- **`array.join(separator)`**, the counterpart of `split`.
+
+### Added — mocks
+
+- **`mock(...).from_snapshot()`** answers with a response recorded by `.snapshot()`: status, headers and body. Without an argument it uses the snapshot recorded for the mock's own method and URL. With a path it uses that specific snapshot (`.from_snapshot("snapshots/get-api-example-com-users-1")`, extension optional). It works in `def run`, `def check` and `def server`; a missing snapshot is an error on the line that declares the mock. Transport headers (`content-length`, `transfer-encoding`, …) are not replayed, and later `.reply()`/`.header()` calls override the recording. Before, the method was undocumented and broken: mocks answered with status `0`, and `def server` answered `501`.
+
+### Fixed
+
+- **Snapshot lookup matched by prefix**, so the snapshot of `GET /users/1` was also found for `GET /users`. `.mock_with_snapshot()` replayed the wrong response, and `.snapshot()` skipped recording `/users`. With stable names, snapshots are now matched exactly.
+- `def server` sent two `Server` headers when a mock defined its own. It now adds `Server: DefLang Mock Server` only when the mock has none.
+- `examples/snapshot/` had an incomplete snapshot (no status file; the body was a request, not a response), so `mock-with-snapshot.def` always went to the network. The snapshot was re-recorded (with the client IP replaced by a documentation address) and the example now runs offline. The comment in `basic-snapshot.def` wrongly said that `.snapshot()` compares responses; only `assert_snapshot()` does.
+- Using `{{...}}` where a plain string literal is required (`imported(...)` and `envvars(...)` paths, `match` patterns, the HTTP method in `request(...)`/`mock(...)`) now reports an error that says interpolation is not allowed there, instead of a generic "found interpolated string". The docs list these exceptions.
+- **`file.eof()` now looks ahead.** It is `true` as soon as nothing is left to read, so the documented `while not f.eof() do ( f.read_line() )` loop no longer returns an extra empty line at the end.
+- A missing file in `mock.body_from(...)` / `mock.headers_from(...)` was reported as `request.body_from` / `request.headers_from`; the error now names the mock method.
+- Docs and help: `def help file` (new topic for text files), the 7 `xml*` methods in `def help response`, `.type(XML)` and `.xdef` in `def help request`. The docs now say that `mock.body_from(...)` accepts any text file and doesn't set `Content-Type`.
+- The VS Code extension's `samples/demo.def` referenced a file that doesn't exist and showed an error as soon as it was opened. It is fixed, and `examples/run_all.sh` now checks the extension samples too.
+- Comparing two very large integers with `<`/`>` could give a wrong result, because they were compared as floats; integers are now compared exactly.
+
 ## 0.10.0
 
 ### Changed — `def check`

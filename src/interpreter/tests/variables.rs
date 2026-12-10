@@ -88,7 +88,8 @@ fn rejects_assignment_with_wrong_type() {
 
 #[test]
 fn rejects_compound_assignment_for_unsupported_values() {
-    let mut lexer = Lexer::new("def name as string(\"Def\")\nname += \" language\"");
+    // Strings support += (concatenation); booleans don't.
+    let mut lexer = Lexer::new("def flag as boolean(true)\nflag += true");
     let tokens = lexer.tokenize().unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();

@@ -81,3 +81,53 @@ fn dry_run_read_still_reads_real_file() {
         .interpret(&program)
         .unwrap();
 }
+
+// ── eof() looks ahead ─────────────────────────────────────────────────────────
+
+fn read_loop_lines(content: &str) -> Value {
+    let dir = temp_dir();
+    fs::write(dir.join("in.txt"), content).unwrap();
+    let interpreter = interpreter_after(
+        "def f as file(READ).path(\"in.txt\")\n\
+         def lines as array\n\
+         f.open()\n\
+         while not f.eof() do (\n\
+           lines.push(f.read_line())\n\
+         )\n\
+         f.close()",
+        &dir,
+    );
+    interpreter.variables.get("lines").cloned().unwrap()
+}
+
+#[test]
+fn eof_read_loop_has_no_trailing_empty_line() {
+    assert_eq!(
+        read_loop_lines("one\ntwo\n"),
+        Value::Array(vec![Value::String("one".into()), Value::String("two".into())])
+    );
+}
+
+#[test]
+fn eof_read_loop_handles_missing_final_newline_and_empty_file() {
+    assert_eq!(
+        read_loop_lines("one\ntwo"),
+        Value::Array(vec![Value::String("one".into()), Value::String("two".into())])
+    );
+    assert_eq!(read_loop_lines(""), Value::Array(vec![]));
+}
+
+#[test]
+fn read_line_at_eof_returns_empty_string() {
+    let dir = temp_dir();
+    fs::write(dir.join("in.txt"), "only\n").unwrap();
+    let value = run_with_base_dir(
+        "def f as file(READ).path(\"in.txt\")\n\
+         f.open()\n\
+         assert(f.read_line() == \"only\")\n\
+         assert(f.eof())\n\
+         assert(f.read_line() == \"\")",
+        dir.to_str().unwrap(),
+    );
+    assert_eq!(value, Value::Boolean(true));
+}

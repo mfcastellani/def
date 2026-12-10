@@ -40,7 +40,13 @@ pub enum Value {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct MockValue {
+    /// Identity of the mock across copies (a mock value is cloned into every
+    /// request that uses it). Keys the per-mock call counter used by
+    /// response sequences (`.then_reply(...)`).
+    pub id: u64,
     pub method: String,
+    /// Full URL or path. Path segments may be route parameters (`/users/:id`),
+    /// and a query string (`/users?page=2`) adds implicit `when_query` conditions.
     pub url: String,
     pub status: i64,
     pub body: String,
@@ -48,8 +54,31 @@ pub struct MockValue {
     pub vars: Vec<(String, String)>,
     pub delay_ms: u64,
     pub configured: bool,
-    /// Future: path to a snapshot file used by `def server` to replay recorded responses.
-    pub snapshot_path: Option<String>,
+    /// Extra conditions a request must meet (`when_query`, `when_header`, ...).
+    pub conditions: Vec<MockCondition>,
+    /// Responses for the 2nd, 3rd, ... matching request (`.then_reply(...)`);
+    /// the last one repeats.
+    pub then: Vec<MockStep>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum MockCondition {
+    /// Query parameter `name` with exactly this value.
+    Query(String, String),
+    /// Request header `name` (case-insensitive) with exactly this value.
+    Header(String, String),
+    /// The request body contains this text.
+    Body(String),
+    /// The JSON request body has this value at the path (`$.user.name`).
+    /// Boxed: `Value` is large and would size every variant like this one.
+    Json(String, Box<Value>),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MockStep {
+    pub status: i64,
+    /// `None` keeps the body of the previous response.
+    pub body: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -80,6 +109,8 @@ pub struct RequestValue {
     /// Set by `.do()` under dry-run when the request was answered by a stub,
     /// so `request.status()` reports "unknown" instead of a fake value.
     pub stub: bool,
+    /// Snapshot name given with `.snapshot("name")` / `.mock_with_snapshot("name")`.
+    pub snapshot_name: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -98,6 +129,10 @@ pub struct ResponseValue {
     /// request would hit the network (no matching mock or saved snapshot).
     /// Reading data from a stub response raises `DefError::DryRunUnknown`.
     pub stub: bool,
+    /// Name of the snapshot this response belongs to (set by `.do()`, from
+    /// `.snapshot("name")` or the request's default name), so
+    /// `assert_snapshot()` compares against the right recording.
+    pub snapshot_name: Option<String>,
 }
 
 impl Value {

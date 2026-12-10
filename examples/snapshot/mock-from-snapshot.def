@@ -1,0 +1,49 @@
+// mock(...).from_snapshot() — serve a recorded response as a mock
+// A snapshot saved with .snapshot() (status, headers, and body under
+// snapshots/) can answer a mock directly. Useful to keep tests offline and to
+// serve real recorded payloads from `def server`.
+//
+//   .from_snapshot()       uses the snapshot recorded for the mock's own
+//                          method and URL
+//   .from_snapshot("path") uses a specific snapshot, with or without one of
+//                          its extensions (.sdef, .hdef, .jdef, .tdef)
+//
+// Transport headers that only describe the original connection
+// (content-length, transfer-encoding, content-encoding, connection,
+// keep-alive) are not replayed. Methods called after from_snapshot() — such
+// as .reply(status) or .header(...) — override the recorded values.
+//
+// snapshots/post-httpbingo-org-anything.* was recorded from
+// https://httpbingo.org/anything (the client IP was replaced by 203.0.113.10).
+
+// 1. Same method and URL as the recording: no argument needed
+def echo as mock(POST, "https://httpbingo.org/anything").from_snapshot()
+
+def res as response(
+  request(POST)
+    .path("https://httpbingo.org/anything")
+    .with_mocks(echo)
+    .do()
+)
+
+assert(res.status() == 200, "recorded status was {{res.status()}}")
+assert(res.json("$.json.language") == "Def", "recorded body was: {{res.body()}}")
+assert(res.header("transfer-encoding") == "", "transport headers are not replayed")
+
+// 2. Any URL, pointing at a specific snapshot — e.g. a path for def server
+def local_echo as mock(POST, "/echo")
+  .from_snapshot("snapshots/post-httpbingo-org-anything")
+  .header("X-Served-By", "deflang")
+
+def local as response(request(POST).path("/echo").with_mocks(local_echo).do())
+assert(local.json("$.method") == "POST", "recorded method was {{local.json(\"$.method\")}}")
+assert(local.header("X-Served-By") == "deflang")
+
+// 3. Reuse the payload with a different status
+def unavailable as mock(POST, "/echo-down")
+  .from_snapshot("snapshots/post-httpbingo-org-anything.jdef")
+  .reply(503)
+
+def down as response(request(POST).path("/echo-down").with_mocks(unavailable).do())
+assert(down.status() == 503, "status override gave {{down.status()}}")
+print("all from_snapshot assertions passed")

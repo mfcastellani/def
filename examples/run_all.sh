@@ -46,7 +46,6 @@ NETWORK_EXAMPLES=(
   "examples/language/request_with_retry.def"
   "examples/query-string/request_query_string.def"
   "examples/snapshot/basic-snapshot.def"
-  "examples/snapshot/mock-with-snapshot.def"
   "examples/xml/note_example.def"
 )
 
@@ -74,11 +73,18 @@ while IFS= read -r file; do
   contains "$file" "${MODULES[@]}" || examples+=("$file")
 done < <(find examples -name '*.def' | LC_ALL=C sort)
 
+# Also keep the VS Code extension's sample files valid: its README tells users
+# to open them to try the editor diagnostics.
+samples=()
+while IFS= read -r file; do
+  samples+=("$file")
+done < <(find vscode-extension/samples -name '*.def' 2>/dev/null | LC_ALL=C sort)
+
 failures=()
 
 echo
-echo "==> def check (all ${#examples[@]} examples, offline)"
-for example in "${examples[@]}"; do
+echo "==> def check (${#examples[@]} examples + ${#samples[@]} extension samples, offline)"
+for example in "${examples[@]}" "${samples[@]}"; do
   if output=$("$DEF" check "$example" 2>&1); then
     echo "ok      $example"
   else

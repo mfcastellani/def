@@ -30,6 +30,10 @@ def get_user as mock(GET, "/users/1")
   .body_from("user.jdef")
   .reply(200)
 
+// POST /echo — a real response recorded with .snapshot(), served as-is
+def echo as mock(POST, "/echo")
+  .from_snapshot("../snapshot/snapshots/post-httpbingo-org-anything")
+
 // POST /users — 201 Created, body from .jdef with template variables
 def create_user as mock(POST, "/users")
   .with_var(new_user_id)
@@ -54,3 +58,28 @@ def slow_report as mock(GET, "/reports")
   .header("Content-Type", "application/json")
   .delay(300)
   .reply(200, """{"report": "done", "rows": 42}""")
+
+// ── routing, conditions and sequences ─────────────────────────────────────────
+
+// GET /users/:id — any id; /users/1 above is more specific and wins for id 1
+def any_user as mock(GET, "/users/:id")
+  .header("Content-Type", "application/json")
+  .reply(200, """{"id": 0, "name": "someone"}""")
+
+// GET /users?page=2 — same route as list_users, chosen by the query string
+def users_page_2 as mock(GET, "/users")
+  .when_query("page", "2")
+  .header("Content-Type", "application/json")
+  .reply(200, "[]")
+
+// POST /users with {"name": "duplicate"} — conflict; other bodies get create_user
+def duplicate_user as mock(POST, "/users")
+  .when_json("$.name", "duplicate")
+  .fail(409, """{"error": "user already exists"}""")
+
+// GET /jobs/42 — "still running" twice, then done (try: curl it 3 times)
+def job as mock(GET, "/jobs/42")
+  .header("Content-Type", "application/json")
+  .reply(202, """{"status": "running"}""")
+  .then_reply(202)
+  .then_reply(200, """{"status": "done"}""")

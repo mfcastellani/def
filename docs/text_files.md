@@ -89,7 +89,7 @@ f.close()
 | `read_line()` | `string`  | Read one line; trailing `\n` / `\r\n` is stripped       |
 | `read_all()`  | `string`  | Read the entire remaining content as a single string     |
 
-`read_line()` returns an empty string and sets `eof()` to `true` when there is nothing left to read.
+`eof()` is `true` as soon as there is nothing left to read — right after the last line, or immediately for an empty file — so the `while not f.eof() do (...)` loop above reads exactly one line per iteration, with no extra empty line at the end. Calling `read_line()` at end of file returns an empty string.
 
 ## Writing
 

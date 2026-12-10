@@ -357,6 +357,11 @@ pub(super) fn request_value_from_initializer(initializer: &Expression) -> DefRes
     let method = match initializer {
         Expression::Identifier(method) => method.clone(),
         Expression::String(method) => method.clone(),
+        Expression::Interpolated(_) => {
+            return Err(DefError::Runtime(
+                "the HTTP method in request(...) must be a plain string literal or a name like GET: {{...}} interpolation is not allowed here".to_string(),
+            ));
+        }
         _ => {
             return Err(DefError::Runtime(
                 "request initializer expects an HTTP method, e.g. request(GET)".to_string(),

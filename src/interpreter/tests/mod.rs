@@ -132,6 +132,7 @@ pub fn json_response(body: &str) -> ResponseValue {
         url: String::new(),
         namespaces: Vec::new(),
         stub: false,
+        snapshot_name: None,
     }
 }
 
@@ -146,10 +147,12 @@ mod interpolation;
 mod files;
 mod imports;
 mod json;
+mod mock_matching;
 mod mocks;
 mod numeric;
 mod params;
 mod query_string;
+mod strings;
 mod request;
 mod response;
 mod snapshot;

@@ -135,16 +135,8 @@ def res as response(\n\
 
     run_with_mock_snapshot(&dir, script);
 
-    let snapshots = dir.join("snapshots");
-    let found = fs::read_dir(&snapshots)
-        .unwrap()
-        .flatten()
-        .any(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with("get-httpbingo-org-anything-")
-        });
-    assert!(found, "snapshot file does not have expected slug prefix");
+    // Stable name: method + host + path, no timestamp.
+    assert!(dir.join("snapshots/get-httpbingo-org-anything.sdef").is_file());
 }
 
 #[test]
@@ -244,16 +236,7 @@ def res as response(\n\
 
     run_with_mock_snapshot(&dir, script);
 
-    let snapshots = dir.join("snapshots");
-    let found = fs::read_dir(&snapshots)
-        .unwrap()
-        .flatten()
-        .any(|e| {
-            e.file_name()
-                .to_string_lossy()
-                .starts_with("post-api-example-com-items-")
-        });
-    assert!(found, "response snapshot does not have expected slug prefix");
+    assert!(dir.join("snapshots/post-api-example-com-items.sdef").is_file());
 }
 
 #[test]
@@ -416,7 +399,333 @@ def res as response(\n\
 res.assert_snapshot()";
     let error = run_with_mock_snapshot_error(&dir, script);
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("no snapshot found")),
+        matches!(&error, DefError::Runtime(msg) if msg.contains("no snapshot 'snapshots/get-api-example-com-new'")),
         "unexpected error: {error:?}"
     );
+}
+
+// ── exact snapshot lookup & mock.from_snapshot ────────────────────────────────
+
+fn write_snapshot(dir: &std::path::Path, stem: &str, status: &str, headers: &str, body: &str) {
+    let snapshots = dir.join("snapshots");
+    fs::create_dir_all(&snapshots).unwrap();
+    fs::write(snapshots.join(format!("{stem}.sdef")), status).unwrap();
+    if !headers.is_empty() {
+        fs::write(snapshots.join(format!("{stem}.hdef")), headers).unwrap();
+    }
+    fs::write(snapshots.join(format!("{stem}.jdef")), body).unwrap();
+}
+
+#[test]
+fn snapshot_lookup_does_not_confuse_users_with_users_1() {
+    let dir = temp_dir();
+    write_snapshot(&dir, "get-a-example-users-1", "200", "", r#"{"id": 1}"#);
+    // /users has no snapshot of its own: mock_with_snapshot must not replay
+    // the /users/1 one. Under dry-run the request then becomes a stub.
+    let tokens = Lexer::new(
+        "def r as response(request(GET).path(\"https://a.example/users\").mock_with_snapshot().do())\n\
+         def body as string(r.body())",
+    )
+    .tokenize()
+    .unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut interpreter = Interpreter::with_base_dir(&dir).with_dry_run(true);
+    interpreter.interpret(&program).unwrap();
+    assert_eq!(interpreter.dry_run_skipped(), 1, "/users must not replay the /users/1 snapshot");
+}
+
+#[test]
+fn snapshot_name_includes_sorted_query_parameters() {
+    let dir = temp_dir();
+    run_with_mock_snapshot(
+        &dir,
+        "def m as mock(GET, \"/users\").reply(200, \"ok\")\n\
+         def a as response(request(GET).path(\"https://a.example/users?page=2\").query_string(\"sort\", \"name\").with_mocks(m).snapshot().do())\n\
+         def b as response(request(GET).path(\"https://a.example/users\").query_string(\"page\", 3).with_mocks(m).snapshot().do())",
+    );
+    assert!(dir.join("snapshots/get-a-example-users-page-2-sort-name.sdef").is_file());
+    assert!(dir.join("snapshots/get-a-example-users-page-3.sdef").is_file());
+}
+
+#[test]
+fn mock_from_snapshot_replays_recorded_response_for_its_url() {
+    let dir = temp_dir();
+    write_snapshot(
+        &dir,
+        "get-api-example-com-users-1",
+        "201",
+        "content-type: application/json\ntransfer-encoding: chunked\ncontent-length: 99\nx-id: abc",
+        r#"{"name": "Ana"}"#,
+    );
+    let value = run_with_base_dir(
+        "def m as mock(GET, \"https://api.example.com/users/1\").from_snapshot()\n\
+         def r as response(request(GET).path(\"https://api.example.com/users/1\").with_mocks(m).do())\n\
+         assert(r.status() == 201)\n\
+         assert(r.json(\"$.name\") == \"Ana\")\n\
+         assert(r.header(\"x-id\") == \"abc\")\n\
+         assert(r.content_type() == \"application/json\")\n\
+         assert(r.header(\"transfer-encoding\") == \"\")\n\
+         assert(r.header(\"content-length\") == \"\")",
+        dir.to_str().unwrap(),
+    );
+    assert_eq!(value, Value::Boolean(true));
+}
+
+#[test]
+fn mock_from_snapshot_accepts_explicit_path_with_or_without_extension() {
+    let dir = temp_dir();
+    write_snapshot(&dir, "users-1", "200", "", r#"{"id": 1}"#);
+    let value = run_with_base_dir(
+        "def a as mock(GET, \"/a\").from_snapshot(\"snapshots/users-1\")\n\
+         def b as mock(GET, \"/b\").from_snapshot(\"snapshots/users-1.jdef\")\n\
+         def ra as response(request(GET).path(\"/a\").with_mocks(a).do())\n\
+         def rb as response(request(GET).path(\"/b\").with_mocks(b).do())\n\
+         assert(ra.json(\"$.id\") == 1)\n\
+         assert(rb.json(\"$.id\") == 1)",
+        dir.to_str().unwrap(),
+    );
+    assert_eq!(value, Value::Boolean(true));
+}
+
+#[test]
+fn mock_from_snapshot_can_be_overridden_by_later_calls() {
+    let dir = temp_dir();
+    write_snapshot(&dir, "get-a-example-x", "200", "", r#"{"id": 1}"#);
+    let value = run_with_base_dir(
+        "def m as mock(GET, \"https://a.example/x\").from_snapshot().reply(410).header(\"X-New\", \"1\")\n\
+         def r as response(request(GET).path(\"https://a.example/x\").with_mocks(m).do())\n\
+         assert(r.status() == 410)\n\
+         assert(r.json(\"$.id\") == 1)\n\
+         assert(r.header(\"X-New\") == \"1\")",
+        dir.to_str().unwrap(),
+    );
+    assert_eq!(value, Value::Boolean(true));
+}
+
+#[test]
+fn mock_from_snapshot_reports_missing_snapshot() {
+    let dir = temp_dir();
+    let error = interpret_error("def m as mock(GET, \"https://a.example/none\").from_snapshot()", &dir);
+    assert!(
+        matches!(&error, DefError::Runtime(m) if m.starts_with("mock.from_snapshot: no snapshot 'snapshots/get-a-example-none' for GET https://a.example/none")),
+        "{error:?}"
+    );
+    let error = interpret_error("def m as mock(GET, \"/x\").from_snapshot(\"snapshots/nope\")", &dir);
+    assert!(
+        matches!(&error, DefError::Runtime(m) if m.contains("snapshot") && m.contains("nope.sdef")),
+        "{error:?}"
+    );
+}
+
+// ── stable names, body files, update mode, ignore paths, XML ──────────────────
+
+fn interpret_in(dir: &std::path::Path, script: &str, update: bool) -> Result<Value, DefError> {
+    let tokens = Lexer::new(script).tokenize().unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    Interpreter::with_base_dir(dir)
+        .with_update_snapshots(update)
+        .interpret(&program)
+}
+
+/// A script whose mocked `GET /data` answers `body` with `content_type`,
+/// recorded with `.snapshot()` and then checked with `assert_snapshot(ignore)`.
+fn snapshot_script(content_type: &str, body: &str, ignore: &str) -> String {
+    format!(
+        "def m as mock(GET, \"/data\").header(\"Content-Type\", \"{content_type}\").reply(200, \"\"\"{body}\"\"\")\n\
+         def res as response(request(GET).path(\"https://a.example/data\").with_mocks(m).snapshot().do())\n\
+         res.assert_snapshot({ignore})"
+    )
+}
+
+fn runtime_message(error: DefError) -> String {
+    match error {
+        DefError::Runtime(m) => m,
+        other => panic!("expected runtime error, got {other:?}"),
+    }
+}
+
+#[test]
+fn body_file_extension_follows_content_type() {
+    let dir = temp_dir();
+    for (path, content_type, body) in [
+        ("json", "application/json", r#"{"a": 1}"#),
+        ("xml", "application/xml; charset=utf-8", "<a/>"),
+        ("html", "text/html", "<p>x</p>"),
+        ("text", "text/plain", "x"),
+    ] {
+        let script = format!(
+            "def m as mock(GET, \"/{path}\").header(\"Content-Type\", \"{content_type}\").reply(200, \"\"\"{body}\"\"\")\n\
+             def r as response(request(GET).path(\"https://a.example/{path}\").with_mocks(m).snapshot().do())"
+        );
+        interpret_in(&dir, &script, false).unwrap();
+    }
+    let snapshots = dir.join("snapshots");
+    assert!(snapshots.join("get-a-example-json.jdef").is_file());
+    assert!(snapshots.join("get-a-example-xml.xdef").is_file());
+    assert!(snapshots.join("get-a-example-html.html").is_file());
+    assert!(snapshots.join("get-a-example-text.tdef").is_file());
+}
+
+#[test]
+fn explicit_snapshot_name_is_used_by_snapshot_and_assert_snapshot() {
+    let dir = temp_dir();
+    interpret_in(
+        &dir,
+        "def m as mock(POST, \"/users\").reply(201, \"ok\")\n\
+         def r as response(request(POST).path(\"https://a.example/users\").with_mocks(m).snapshot(\"create-ana\").do())\n\
+         r.assert_snapshot()",
+        false,
+    )
+    .unwrap();
+    assert!(dir.join("snapshots/create-ana.sdef").is_file());
+    assert!(!dir.join("snapshots/post-a-example-users.sdef").exists());
+}
+
+#[test]
+fn invalid_snapshot_names_are_rejected() {
+    for name in ["../evil", "", ".hidden", "a/b"] {
+        let message = runtime_message(
+            interpret_in(&temp_dir(), &format!("def r as request(GET)\nr.snapshot(\"{name}\")"), false)
+                .unwrap_err(),
+        );
+        assert!(message.contains("invalid snapshot name"), "{name}: {message}");
+    }
+}
+
+#[test]
+fn update_snapshots_overwrites_recording_and_assert_saves_instead_of_comparing() {
+    let dir = temp_dir();
+    interpret_in(&dir, &snapshot_script("application/json", r#"{"v": 1}"#, ""), false).unwrap();
+    let changed = snapshot_script("application/json", r#"{"v": "one", "extra": true}"#, "");
+    // Without the flag: the recording stays and the assert fails.
+    assert!(interpret_in(&dir, &changed, false).is_err());
+    // With the flag: re-recorded, assert passes, and later runs compare against it.
+    interpret_in(&dir, &changed, true).unwrap();
+    interpret_in(&dir, &changed, false).unwrap();
+    let body = fs::read_to_string(dir.join("snapshots/get-a-example-data.jdef")).unwrap();
+    assert!(body.contains("extra"), "{body}");
+}
+
+#[test]
+fn update_snapshots_replaces_stale_body_file_of_another_type() {
+    let dir = temp_dir();
+    interpret_in(&dir, &snapshot_script("text/plain", "plain", ""), false).unwrap();
+    interpret_in(&dir, &snapshot_script("application/json", r#"{"a": 1}"#, ""), true).unwrap();
+    let snapshots = dir.join("snapshots");
+    assert!(snapshots.join("get-a-example-data.jdef").is_file());
+    assert!(!snapshots.join("get-a-example-data.tdef").exists());
+}
+
+#[test]
+fn assert_snapshot_compares_every_array_element() {
+    let dir = temp_dir();
+    interpret_in(&dir, &snapshot_script("application/json", r#"[{"id": 1}, {"id": 2}]"#, ""), false).unwrap();
+    let message = runtime_message(
+        interpret_in(
+            &dir,
+            &snapshot_script("application/json", r#"[{"id": 1}, {"id": 2}, {"id": "3"}]"#, ""),
+            false,
+        )
+        .unwrap_err(),
+    );
+    assert!(message.contains("$[2].id: expected number, got string"), "{message}");
+}
+
+#[test]
+fn assert_snapshot_ignores_json_paths_with_wildcards() {
+    let dir = temp_dir();
+    let recorded = r#"{"updated_at": "2026-01-01", "items": [{"id": 1, "at": "x"}]}"#;
+    interpret_in(&dir, &snapshot_script("application/json", recorded, ""), false).unwrap();
+    let changed = r#"{"updated_at": null, "items": [{"id": 1, "at": 5}, {"id": 2, "at": null, "new": 1}]}"#;
+    assert!(interpret_in(&dir, &snapshot_script("application/json", changed, ""), false).is_err());
+    interpret_in(
+        &dir,
+        &snapshot_script(
+            "application/json",
+            changed,
+            r#""$.updated_at", "$.items[*].at", "$.items[*].new""#,
+        ),
+        false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn assert_snapshot_compares_xml_structure_and_ignores_xml_paths() {
+    let dir = temp_dir();
+    let recorded = r#"<catalog v="1"><book id="1"><title>A</title><price>1</price></book></catalog>"#;
+    interpret_in(&dir, &snapshot_script("application/xml", recorded, ""), false).unwrap();
+    // Text and attribute values may change.
+    interpret_in(
+        &dir,
+        &snapshot_script("application/xml", r#"<catalog v="2"><book id="9"><title>B</title><price>3</price></book></catalog>"#, ""),
+        false,
+    )
+    .unwrap();
+    let changed = r#"<catalog v="2" at="now"><book id="1"><title>A</title></book><book id="2"><title>B</title><isbn>x</isbn></book></catalog>"#;
+    let message = runtime_message(
+        interpret_in(&dir, &snapshot_script("application/xml", changed, ""), false).unwrap_err(),
+    );
+    assert!(message.contains("/catalog: unexpected attribute \"at\""), "{message}");
+    assert!(message.contains("/catalog/book[0]: missing element <price>"), "{message}");
+    assert!(message.contains("/catalog/book[1]: unexpected element <isbn>"), "{message}");
+    interpret_in(
+        &dir,
+        &snapshot_script(
+            "application/xml",
+            changed,
+            r#""/catalog/@at", "/catalog/book/price", "/catalog/book[*]/isbn""#,
+        ),
+        false,
+    )
+    .unwrap();
+}
+
+#[test]
+fn assert_snapshot_reports_body_type_change() {
+    let dir = temp_dir();
+    interpret_in(&dir, &snapshot_script("application/json", r#"{"a": 1}"#, ""), false).unwrap();
+    let message = runtime_message(
+        interpret_in(&dir, &snapshot_script("application/xml", "<a/>", ""), false).unwrap_err(),
+    );
+    assert!(message.contains("body type changed from JSON to XML"), "{message}");
+}
+
+#[test]
+fn assert_snapshot_rejects_ignore_paths_of_the_wrong_kind() {
+    let dir = temp_dir();
+    let message = runtime_message(
+        interpret_in(&dir, &snapshot_script("application/json", r#"{"a": 1}"#, r#""/a""#), false)
+            .unwrap_err(),
+    );
+    assert!(message.contains("invalid ignore path \"/a\" for a JSON body"), "{message}");
+    let message = runtime_message(
+        interpret_in(&dir, &snapshot_script("text/plain", "x", r#""$.a""#), false).unwrap_err(),
+    );
+    assert!(message.contains("ignore paths apply to JSON and XML bodies"), "{message}");
+}
+
+#[test]
+fn snapshot_names_longer_than_the_limit_are_shortened_with_a_hash() {
+    let dir = temp_dir();
+    let long = "x".repeat(150);
+    interpret_in(
+        &dir,
+        &format!(
+            "def m as mock(GET, \"/a\").reply(200, \"ok\")\n\
+             def r as response(request(GET).path(\"https://a.example/a?q={long}\").with_mocks(m).snapshot().do())"
+        ),
+        false,
+    )
+    .unwrap();
+    let names: Vec<String> = fs::read_dir(dir.join("snapshots"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|name| name.ends_with(".sdef"))
+        .collect();
+    assert_eq!(names.len(), 1, "{names:?}");
+    let stem = names[0].trim_end_matches(".sdef");
+    assert!(stem.len() <= 100, "{stem}");
+    assert!(stem.starts_with("get-a-example-a-q-xxx"), "{stem}");
 }

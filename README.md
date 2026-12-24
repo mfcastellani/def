@@ -1,5 +1,8 @@
 # DefLang
 
+[![CI](https://github.com/mfcastellani/def/actions/workflows/ci.yml/badge.svg)](https://github.com/mfcastellani/def/actions/workflows/ci.yml)
+[![crates.io](https://img.shields.io/crates/v/deflang.svg)](https://crates.io/crates/deflang)
+
 DefLang is a scripting language for API testing, HTTP workflows, mocking and snapshot validation.
 
 Unlike other tools like Postman collections, DefLang workflows are text files that can be versioned, reviewed, tested and executed from CI/CD pipelines.
@@ -45,7 +48,8 @@ This installs the `def` binary:
 ```bash
 def run workflow.def
 def run workflow.def --param env=staging
-def check workflow.def        # dry-run syntax check
+def check workflow.def        # dry-run check: every error, with hints
+def check workflow.def --format json   # same report as JSON
 def server mocks.def          # start a local mock server
 def help request              # built-in reference
 ```
@@ -70,7 +74,7 @@ cargo run -- run examples/types/integer.def
 - **Imports** — split workflows into modules; share helpers across files
 - **Environment variables** — load defaults from `.edef` files, override with system env
 - **CLI parameters** — pass typed values at runtime with `--param KEY=VALUE`
-- **Dry-run mode** — `def check` validates the full script without touching the network; mocks and saved snapshots answer requests offline so assertions on them are checked too
+- **Dry-run mode** — `def check` validates the full script without touching the network; mocks and saved snapshots answer requests offline so assertions on them are checked too. It reports every error at once, pointing at the exact line and column with a source excerpt, a stable code and a hint for the likely fix; `--format json` gives editors, CI and AI agents the same report as structured data
 - **JSON path** — extract and assert on response fields with `res.json("$.user.name")`
 - **Snapshots** — record real responses with `.snapshot()` (stable file names, JSON/XML/HTML/text), replay them offline with `.mock_with_snapshot()`, check structure with `res.assert_snapshot()` (JSON and XML, with ignored paths like `"$.updated_at"`), and re-record with `def run --update-snapshots`
 - **HTML support** — query HTML responses with CSS selectors (`res.html()`, `res.html_all()`, `res.html_attr()`), regex matching (`res.body_matches()`), and submit forms with `.form_from()` and `.fdef` files

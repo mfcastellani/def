@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::ast::{AssignmentOperator, BinaryOperator, MatchPattern, Type, UnaryOperator};
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use chrono::Local;
 
 use crate::value::{FileValue, ResponseValue, Value};
@@ -10,25 +10,25 @@ pub(super) fn call_integer_method(n: i64, name: &str, args: Vec<Value>) -> DefRe
     match name {
         "random" => {
             if args.len() != 2 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "integer.random expects 2 arguments (min, max), got {}",
                     args.len()
                 )));
             }
             let min = match &args[0] {
                 Value::Integer(v) => *v,
-                _ => return Err(DefError::Runtime(
+                _ => return Err(DefError::type_error(
                     "integer.random expects integer arguments".to_string(),
                 )),
             };
             let max = match &args[1] {
                 Value::Integer(v) => *v,
-                _ => return Err(DefError::Runtime(
+                _ => return Err(DefError::type_error(
                     "integer.random expects integer arguments".to_string(),
                 )),
             };
             if min > max {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "integer.random: min ({min}) must be <= max ({max})"
                 )));
             }
@@ -37,16 +37,17 @@ pub(super) fn call_integer_method(n: i64, name: &str, args: Vec<Value>) -> DefRe
         }
         "to_string" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "integer.to_string expects 0 arguments, got {}",
                     args.len()
                 )));
             }
             Ok(Value::String(n.to_string()))
         }
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::runtime(format!(
             "undefined integer method '{name}'"
-        ))),
+        ))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -54,7 +55,7 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
     match name {
         "random" => {
             if args.len() != 2 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "float.random expects 2 arguments (min, max), got {}",
                     args.len()
                 )));
@@ -62,19 +63,19 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
             let min = match &args[0] {
                 Value::Float(v) => *v,
                 Value::Integer(v) => *v as f64,
-                _ => return Err(DefError::Runtime(
+                _ => return Err(DefError::type_error(
                     "float.random expects numeric arguments".to_string(),
                 )),
             };
             let max = match &args[1] {
                 Value::Float(v) => *v,
                 Value::Integer(v) => *v as f64,
-                _ => return Err(DefError::Runtime(
+                _ => return Err(DefError::type_error(
                     "float.random expects numeric arguments".to_string(),
                 )),
             };
             if min > max {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "float.random: min ({min}) must be <= max ({max})"
                 )));
             }
@@ -83,7 +84,7 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
         }
         "to_string" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "float.to_string expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -92,7 +93,7 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
         }
         "to_integer" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "float.to_integer expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -101,15 +102,16 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
             // rounds up to 2^63, so the upper bound must be exclusive.
             let truncated = f.trunc();
             if !truncated.is_finite() || truncated < i64::MIN as f64 || truncated >= i64::MAX as f64 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "float.to_integer: {f} does not fit in a 64-bit integer"
                 )));
             }
             Ok(Value::Integer(truncated as i64))
         }
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::runtime(format!(
             "undefined float method '{name}'"
-        ))),
+        ))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -172,13 +174,16 @@ pub(crate) fn literal_value(value: &Value) -> String {
     }
 }
 
-/// Error message for an identifier that is not defined, with a hint for
-/// `nil` (DefLang spells it `null`).
-pub(crate) fn undefined_identifier_message(name: &str) -> String {
+/// Error for an identifier that is not defined, with a hint for `nil`
+/// (DefLang spells it `null`).
+pub(crate) fn undefined_identifier(name: &str) -> DefError {
+    let error = DefError::runtime(format!("undefined identifier '{name}'"))
+    .with_code(ErrorCode::UndefinedIdentifier)
+        .with_focus(name);
     if name == "nil" {
-        "undefined identifier 'nil' — DefLang uses null".to_string()
+        error.with_hint("DefLang uses null")
     } else {
-        format!("undefined identifier '{name}'")
+        error
     }
 }
 
@@ -205,11 +210,11 @@ pub(super) fn coerce_value_to_type(expected: &Type, value: Value) -> DefResult<V
         (Type::Mock, value @ Value::Mock(_)) => Ok(value),
         (Type::File, value @ Value::File(_)) => Ok(value),
         (expected, value) if value.value_type().as_ref() == Some(expected) => Ok(value),
-        (expected, Value::Null) => Err(DefError::Runtime(format!(
-            "expected value of type {expected}, got null — typed variables can't hold null; \
-             compare with `== null` first"
-        ))),
-        (expected, value) => Err(DefError::Runtime(format!(
+        (expected, Value::Null) => Err(DefError::type_error(format!(
+            "expected value of type {expected}, got null"
+        ))
+        .with_hint("typed variables can't hold null; compare with `== null` first")),
+        (expected, value) => Err(DefError::type_error(format!(
             "expected value of type {expected}, got {}",
             describe_value(&value)
         ))),
@@ -218,21 +223,19 @@ pub(super) fn coerce_value_to_type(expected: &Type, value: Value) -> DefResult<V
 
 pub(super) fn coerce_assignment(name: &str, current: &Value, value: Value) -> DefResult<Value> {
     let Some(expected) = current.value_type() else {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::runtime(format!(
             "invalid assignment: variable '{name}' has no assignable type"
         )));
     };
 
     let got = describe_value(&value);
-    let null_hint = if matches!(value, Value::Null) {
-        " — typed variables can't hold null; compare with `== null` first"
-    } else {
-        ""
-    };
+    let null_hint = matches!(value, Value::Null)
+        .then(|| "typed variables can't hold null; compare with `== null` first".to_string());
     coerce_value_to_type(&expected, value).map_err(|error| match error {
-        DefError::Runtime(_) => DefError::Runtime(format!(
-            "invalid assignment: variable '{name}' expects {expected}, got {got}{null_hint}"
-        )),
+        DefError::Runtime(_) => DefError::type_error(format!(
+            "invalid assignment: variable '{name}' expects {expected}, got {got}"
+        ))
+        .or_hint(null_hint),
         error => error,
     })
 }
@@ -271,8 +274,8 @@ fn evaluate_compound_assignment(
     evaluate_numeric_binary(current, operator, value).map_err(|error| match error {
         // Keep arithmetic failures (overflow) as they are; only a type mismatch
         // gets the compound-assignment specific message.
-        DefError::Runtime(message) if message.starts_with("arithmetic operators") => {
-            DefError::Runtime(format!(
+        DefError::Runtime(report) if report.message.starts_with("arithmetic operators") => {
+            DefError::type_error(format!(
                 "invalid compound assignment: variable '{name}' does not support '{label}' with this value"
             ))
         }
@@ -284,7 +287,7 @@ fn evaluate_compound_assignment(
 /// runtime error instead of a panic (debug builds) or a silent wrap (release).
 fn checked_integer(result: Option<i64>, left: i64, op: &str, right: i64) -> DefResult<Value> {
     result.map(Value::Integer).ok_or_else(|| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "integer overflow: {left} {op} {right} does not fit in a 64-bit integer \
              (range {} to {})",
             i64::MIN,
@@ -309,7 +312,7 @@ pub(super) fn evaluate_numeric_binary(
         } else {
             ("modulo", "%")
         };
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::runtime(format!(
             "{kind} by zero: {} {symbol} {}",
             literal_value(&left),
             literal_value(&right)
@@ -323,7 +326,7 @@ pub(super) fn evaluate_numeric_binary(
         (left @ Value::String(_), right) | (left, right @ Value::String(_))
             if operator == BinaryOperator::Add =>
         {
-            Err(DefError::Runtime(format!(
+            Err(DefError::runtime(format!(
                 "cannot add {} and {}: + joins two strings; convert the other value \
                  with to_string() or use interpolation, e.g. \"{{{{a}}}}{{{{b}}}}\"",
                 describe_value(&left),
@@ -370,7 +373,7 @@ pub(super) fn evaluate_numeric_binary(
             operator,
             right as f64,
         ))),
-        _ => Err(DefError::Runtime(
+        _ => Err(DefError::runtime(
             "arithmetic operators currently support only integer and float values".to_string(),
         )),
     }
@@ -456,7 +459,7 @@ pub(super) fn evaluate_boolean_binary(
     right: Value,
 ) -> DefResult<Value> {
     let (Value::Boolean(left), Value::Boolean(right)) = (left, right) else {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "boolean operators and and or support only boolean values".to_string(),
         ));
     };
@@ -474,7 +477,7 @@ pub(super) fn evaluate_unary(operator: UnaryOperator, value: Value) -> DefResult
     match operator {
         UnaryOperator::Not => {
             let Value::Boolean(value) = value else {
-                return Err(DefError::Runtime(
+                return Err(DefError::runtime(
                     "not operator supports only boolean values".to_string(),
                 ));
             };
@@ -501,7 +504,7 @@ pub(super) fn evaluate_numeric_comparison(
         (Value::Float(l), Value::Integer(r)) => l.partial_cmp(&(*r as f64)),
         (Value::String(l), Value::String(r)) => Some(l.cmp(r)),
         _ => {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "comparison operators >, <, >=, and <= need two numbers or two strings, got {} and {}",
                 describe_value(&left),
                 describe_value(&right)

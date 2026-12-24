@@ -69,7 +69,7 @@ fn from_cmd_param_errors_on_invalid_integer() {
         "def count as integer(from_cmd_param(\"count\", 0))",
         &[("count", "batata")],
     );
-    assert!(matches!(error, DefError::Runtime(m) if m.contains("cannot parse param 'count'") && m.contains("as integer")));
+    assert!(matches!(error, DefError::Runtime(m) if m.message.contains("cannot parse param 'count'") && m.message.contains("as integer")));
 }
 
 #[test]
@@ -78,7 +78,7 @@ fn from_cmd_param_errors_on_invalid_boolean() {
         "def active as boolean(from_cmd_param(\"active\", false))",
         &[("active", "yes")],
     );
-    assert!(matches!(error, DefError::Runtime(m) if m.contains("cannot parse param 'active'") && m.contains("as boolean")));
+    assert!(matches!(error, DefError::Runtime(m) if m.message.contains("cannot parse param 'active'") && m.message.contains("as boolean")));
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn from_cmd_param_errors_when_required_param_missing() {
         "def cpf as string(from_cmd_param(\"cpf\"))",
         &[],
     );
-    assert!(matches!(error, DefError::Runtime(m) if m.contains("required param 'cpf' not provided")));
+    assert!(matches!(error, DefError::Runtime(m) if m.message.contains("required param 'cpf' not provided")));
 }
 
 #[test]

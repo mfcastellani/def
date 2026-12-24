@@ -65,7 +65,7 @@ fn response_headers_rejects_arguments() {
         call_response_method(response, "headers", vec![Value::String("x".to_string())], Path::new("."), false)
             .unwrap_err();
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("response.headers expects 0 arguments"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("response.headers expects 0 arguments"))
     );
 }
 

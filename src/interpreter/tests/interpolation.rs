@@ -86,26 +86,27 @@ fn placeholder_can_use_escaped_string_literal() {
 #[test]
 fn undefined_identifier_in_placeholder_is_a_runtime_error() {
     let error = interpret_error("def s as string(\"x {{nope}}\")", ".");
-    assert_eq!(error, DefError::Runtime("undefined identifier 'nope'".to_string()));
+    assert_error(&error, DefError::runtime("undefined identifier 'nope'".to_string()));
 }
 
 #[test]
 fn unclosed_placeholder_is_a_lex_error() {
     let error = parse_error("def s as string(\"a {{ b\")");
     assert!(
-        matches!(&error, DefError::Lex(m) if m.starts_with("unclosed '{{' in string literal at line 1")),
+        matches!(&error, DefError::Lex(m) if m.message == "unclosed '{{' in string literal"),
         "{error:?}"
     );
+    // Points at the opening braces: `def s as string("a {{ b")`.
+    assert_eq!(error.report().unwrap().span, Some(crate::error::Span::new(1, 20, 2)));
 }
 
 #[test]
 fn invalid_placeholder_expression_is_a_parse_error() {
     let error = parse_error("def x as integer(1)\n\ndef s as string(\"v={{x +}}\")");
-    assert_eq!(
-        error,
-        DefError::Parse(
-            "invalid expression '{{x +}}' in string at line 3: expected expression, found end of file"
-                .to_string()
+    assert_error(
+        &error,
+        DefError::parse(
+            "invalid expression '{{x +}}' in string: expected expression, found end of file"
         )
     );
 }
@@ -119,17 +120,14 @@ fn literal_only_positions_explain_that_interpolation_is_not_allowed() {
         ("def m as mock(\"{{x}}\", \"https://a.example/\")", "the HTTP method in mock(...)"),
     ] {
         let error = parse_error(source);
-        assert_eq!(
-            error,
-            DefError::Parse(format!(
-                "{what} must be a plain string literal at line 1: {{{{...}}}} interpolation is not allowed here"
-            )),
-            "source: {source}"
-        );
+        let report = error.report().expect("a parse error");
+        assert_eq!(report.message, format!("{what} must be a plain string literal"), "{source}");
+        assert_eq!(report.hint.as_deref(), Some("{{...}} interpolation is not allowed here"));
+        assert_eq!(report.span.map(|s| s.line), Some(1), "{source}");
     }
     let error = interpret_error("def r as request(\"{{x}}\")", ".");
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.contains("{{...}} interpolation is not allowed here")),
+        matches!(&error, DefError::Runtime(m) if m.message.contains("{{...}} interpolation is not allowed here")),
         "{error:?}"
     );
 }

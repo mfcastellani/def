@@ -57,7 +57,7 @@ fn evaluates_not_expression() {
 fn rejects_not_on_non_boolean_value() {
     let error = interpret_error("assert(not 1)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("not operator supports only boolean values"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("not operator supports only boolean values"))
     );
 }
 
@@ -65,7 +65,7 @@ fn rejects_not_on_non_boolean_value() {
 fn rejects_non_boolean_operator_operands() {
     let error = interpret_error("assert(1 and true)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("support only boolean values"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("support only boolean values"))
     );
 }
 
@@ -74,7 +74,7 @@ fn rejects_non_numeric_ordered_comparison() {
     // Strings are ordered (lexicographically); booleans are not.
     let error = interpret_error("assert(true > false)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(message) if message.contains("need two numbers or two strings")),
+        matches!(&error, DefError::Runtime(message) if message.message.contains("need two numbers or two strings")),
         "{error:?}"
     );
 }
@@ -161,9 +161,9 @@ fn null_is_printed_as_null() {
 #[test]
 fn nil_is_undefined_with_a_hint_to_use_null() {
     let error = interpret_error("print(nil)", ".");
-    assert_eq!(
-        error,
-        DefError::Runtime("undefined identifier 'nil' — DefLang uses null".to_string())
+    assert_error(
+        &error,
+        DefError::runtime("undefined identifier 'nil'").with_hint("DefLang uses null")
     );
 }
 
@@ -171,7 +171,7 @@ fn nil_is_undefined_with_a_hint_to_use_null() {
 fn null_cannot_be_assigned_to_typed_variable() {
     let error = interpret_error("def x as integer\nx = null", ".");
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.contains("expects integer, got null")),
+        matches!(&error, DefError::Runtime(m) if m.message.contains("expects integer, got null")),
         "{error:?}"
     );
 }

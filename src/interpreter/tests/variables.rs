@@ -83,7 +83,7 @@ fn rejects_assignment_with_wrong_type() {
     let tokens = lexer.tokenize().unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
-    assert!(matches!(error, DefError::Runtime(message) if message.contains("invalid assignment")));
+    assert!(matches!(error, DefError::Runtime(message) if message.message.contains("invalid assignment")));
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn rejects_compound_assignment_for_unsupported_values() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("invalid compound assignment"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("invalid compound assignment"))
     );
 }
 
@@ -116,7 +116,7 @@ fn const_rejects_reassignment() {
     let tokens = lexer.tokenize().unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
-    assert!(matches!(error, DefError::Runtime(msg) if msg.contains("cannot assign to const variable")));
+    assert!(matches!(error, DefError::Runtime(msg) if msg.message.contains("cannot assign to const variable")));
 }
 
 #[test]
@@ -125,7 +125,7 @@ fn const_rejects_compound_reassignment() {
     let tokens = lexer.tokenize().unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
-    assert!(matches!(error, DefError::Runtime(msg) if msg.contains("cannot assign to const variable")));
+    assert!(matches!(error, DefError::Runtime(msg) if msg.message.contains("cannot assign to const variable")));
 }
 
 #[test]
@@ -149,7 +149,7 @@ fn const_array_rejects_push() {
     let tokens = lexer.tokenize().unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
-    assert!(matches!(error, DefError::Runtime(msg) if msg.contains("cannot call push() on const array")));
+    assert!(matches!(error, DefError::Runtime(msg) if msg.message.contains("cannot call push() on const array")));
 }
 
 #[test]

@@ -79,7 +79,7 @@ fn xml_path_not_found_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("xml path '/user/email' not found")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("xml path '/user/email' not found")),
         "unexpected error: {error:?}"
     );
 }
@@ -95,7 +95,7 @@ fn xml_invalid_body_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response body is not valid XML")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response body is not valid XML")),
         "unexpected error: {error:?}"
     );
 }
@@ -111,7 +111,7 @@ fn xml_invalid_path_missing_leading_slash_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid xml path 'user'")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid xml path 'user'")),
         "unexpected error: {error:?}"
     );
 }
@@ -127,7 +127,7 @@ fn xml_invalid_path_unclosed_bracket_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid xml path")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid xml path")),
         "unexpected error: {error:?}"
     );
 }
@@ -137,7 +137,7 @@ fn xml_wrong_arg_count_errors() {
     let error =
         call_response_method(xml_response("<user/>"), "xml", vec![], Path::new("."), false).unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml expects 1 argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.xml expects 1 argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -153,7 +153,7 @@ fn xml_non_string_arg_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml expects a string path argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.xml expects a string path argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -227,7 +227,7 @@ fn xml_attr_missing_attribute_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("xml attribute 'id' not found")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("xml attribute 'id' not found")),
         "unexpected error: {error:?}"
     );
 }
@@ -243,7 +243,7 @@ fn xml_attr_wrong_arg_count_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml_attr expects 2 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.xml_attr expects 2 arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -287,7 +287,7 @@ fn xml_exists_wrong_arg_count_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml_exists expects 1 argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.xml_exists expects 1 argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -389,7 +389,7 @@ fn xml_attr_all_wrong_arg_count_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml_attr_all expects 2 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.xml_attr_all expects 2 arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -433,7 +433,7 @@ fn xml_count_wrong_arg_count_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.xml_count expects 1 argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.xml_count expects 1 argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -559,7 +559,7 @@ fn xml_unknown_namespace_prefix_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("unknown xml namespace prefix 'unknown'")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("unknown xml namespace prefix 'unknown'")),
         "unexpected error: {error:?}"
     );
 }
@@ -627,7 +627,7 @@ fn xml_ns_rejects_empty_prefix() {
         temp_dir(),
     );
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("xml namespace prefix cannot be empty")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("xml namespace prefix cannot be empty")),
         "unexpected error: {error:?}"
     );
 }
@@ -640,7 +640,7 @@ fn xml_ns_rejects_empty_uri() {
         temp_dir(),
     );
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("xml namespace uri cannot be empty")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("xml namespace uri cannot be empty")),
         "unexpected error: {error:?}"
     );
 }
@@ -656,7 +656,7 @@ fn xml_ns_on_chained_response_expression_errors_clearly() {
         temp_dir(),
     );
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("must be called directly on a named response variable")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("must be called directly on a named response variable")),
         "unexpected error: {error:?}"
     );
 }
@@ -674,7 +674,7 @@ fn xml_empty_body_errors_without_panicking() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response body is not valid XML")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response body is not valid XML")),
         "unexpected error: {error:?}"
     );
 }
@@ -693,7 +693,7 @@ fn xml_exists_on_empty_body_errors_without_panicking() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response body is not valid XML")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response body is not valid XML")),
         "unexpected error: {error:?}"
     );
 }
@@ -709,7 +709,7 @@ fn xml_malformed_body_errors_without_panicking() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response body is not valid XML")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response body is not valid XML")),
         "unexpected error: {error:?}"
     );
 }

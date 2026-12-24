@@ -16,7 +16,7 @@ fn integer_random_with_equal_bounds_returns_that_value() {
 fn integer_random_wrong_arg_count_errors() {
     let error = interpret_error("def n as integer().random(1)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("integer.random expects 2 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("integer.random expects 2 arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -25,7 +25,7 @@ fn integer_random_wrong_arg_count_errors() {
 fn integer_random_non_integer_arg_errors() {
     let error = interpret_error("def n as integer().random(1.0, 10.0)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("integer.random expects integer arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("integer.random expects integer arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -34,7 +34,7 @@ fn integer_random_non_integer_arg_errors() {
 fn integer_random_inverted_range_errors() {
     let error = interpret_error("def n as integer().random(10, 1)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("integer.random: min")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("integer.random: min")),
         "unexpected error: {error:?}"
     );
 }
@@ -61,7 +61,7 @@ fn integer_to_string_negative() {
 fn integer_to_string_wrong_arg_count_errors() {
     let error = interpret_error("def n as integer(1)\nn.to_string(\"extra\")", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("integer.to_string expects 0 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("integer.to_string expects 0 arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -70,7 +70,7 @@ fn integer_to_string_wrong_arg_count_errors() {
 fn integer_undefined_method_errors() {
     let error = interpret_error("def n as integer(1)\nn.unknown()", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("undefined integer method 'unknown'")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("undefined integer method 'unknown'")),
         "unexpected error: {error:?}"
     );
 }
@@ -91,7 +91,7 @@ fn float_random_accepts_integer_args() {
 fn float_random_wrong_arg_count_errors() {
     let error = interpret_error("def f as float().random(1.0)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("float.random expects 2 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("float.random expects 2 arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -100,7 +100,7 @@ fn float_random_wrong_arg_count_errors() {
 fn float_random_inverted_range_errors() {
     let error = interpret_error("def f as float().random(10.0, 1.0)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("float.random: min")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("float.random: min")),
         "unexpected error: {error:?}"
     );
 }
@@ -115,7 +115,7 @@ fn float_to_string_converts_number() {
 fn float_to_string_wrong_arg_count_errors() {
     let error = interpret_error("def f as float(1.5)\nf.to_string(\"extra\")", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("float.to_string expects 0 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("float.to_string expects 0 arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -124,14 +124,14 @@ fn float_to_string_wrong_arg_count_errors() {
 fn float_undefined_method_errors() {
     let error = interpret_error("def f as float(1.5)\nf.unknown()", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("undefined float method 'unknown'")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("undefined float method 'unknown'")),
         "unexpected error: {error:?}"
     );
 }
 
 fn runtime_message(error: DefError) -> String {
     match error {
-        DefError::Runtime(message) => message,
+        DefError::Runtime(message) => message.message,
         other => panic!("expected runtime error, got {other:?}"),
     }
 }

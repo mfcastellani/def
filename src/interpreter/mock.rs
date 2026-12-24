@@ -1,7 +1,7 @@
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use crate::value::{MockCondition, MockStep, MockValue, Value};
 
 use super::http::{
@@ -33,7 +33,7 @@ pub(super) fn call_mock_method(
                     mock.configured = true;
                 }
                 _ => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "mock.{name} expects (status) or (status, body)"
                     )))
                 }
@@ -87,19 +87,19 @@ pub(super) fn call_mock_method(
             let (path, value) = match args.as_slice() {
                 [Value::String(path), value] => (path.clone(), value.clone()),
                 _ => {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "mock.when_json expects (\"$.path\", value)".to_string(),
                     ))
                 }
             };
             parse_json_path(&path).map_err(|_| {
-                DefError::Runtime(format!("mock.when_json: invalid json path '{path}'"))
+                DefError::runtime(format!("mock.when_json: invalid json path '{path}'"))
             })?;
             if !matches!(
                 value,
                 Value::String(_) | Value::Integer(_) | Value::Float(_) | Value::Boolean(_) | Value::Null
             ) {
-                return Err(DefError::Runtime(
+                return Err(DefError::runtime(
                     "mock.when_json value must be a string, integer, float, boolean, or null"
                         .to_string(),
                 ));
@@ -110,7 +110,7 @@ pub(super) fn call_mock_method(
         // ── response sequences ────────────────────────────────────────────────
         "then_reply" | "then_fail" => {
             if !mock.configured {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "mock.{name} must come after .reply(...), .fail(...), .body_from(...) or .from_snapshot(...)"
                 )));
             }
@@ -121,7 +121,7 @@ pub(super) fn call_mock_method(
                     body: Some(body.clone()),
                 },
                 _ => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "mock.{name} expects (status) or (status, body)"
                     )))
                 }
@@ -132,14 +132,14 @@ pub(super) fn call_mock_method(
         "delay" => match args.as_slice() {
             [Value::Integer(ms)] => {
                 if *ms < 0 {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "mock.delay expects a non-negative integer".to_string(),
                     ));
                 }
                 mock.delay_ms = *ms as u64;
                 Ok(Value::Mock(mock))
             }
-            _ => Err(DefError::Runtime(
+            _ => Err(DefError::type_error(
                 "mock.delay expects 1 integer argument in milliseconds".to_string(),
             )),
         },
@@ -152,14 +152,14 @@ pub(super) fn call_mock_method(
                 [] => None,
                 [Value::String(path)] => Some(path.as_str()),
                 [_] => {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "mock.from_snapshot expects a snapshot path string, or no argument \
                          to use the snapshot recorded for the mock's method and URL"
                             .to_string(),
                     ))
                 }
                 _ => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "mock.from_snapshot expects 0 or 1 arguments, got {}",
                         args.len()
                     )))
@@ -172,7 +172,8 @@ pub(super) fn call_mock_method(
             mock.configured = true;
             Ok(Value::Mock(mock))
         }
-        _ => Err(DefError::Runtime(format!("unknown mock method '{name}'"))),
+        _ => Err(DefError::runtime(format!("unknown mock method '{name}'"))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -183,7 +184,7 @@ fn set_mock_header(
 ) -> DefResult<()> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "mock header name cannot be empty".to_string(),
         ));
     }
@@ -214,7 +215,7 @@ fn mock_var_from_tuple_arg(args: Vec<Value>) -> DefResult<(String, String)> {
             let string_value = primitive_to_string(value.as_ref())?;
             Ok((key.clone(), string_value))
         }
-        _ => Err(DefError::Runtime(
+        _ => Err(DefError::type_error(
             "mock.with_var expects a variable identifier".to_string(),
         )),
     }
@@ -226,7 +227,7 @@ fn primitive_to_string(value: &Value) -> DefResult<String> {
         Value::Integer(n) => Ok(n.to_string()),
         Value::Float(f) => Ok(f.to_string()),
         Value::Boolean(b) => Ok(b.to_string()),
-        _ => Err(DefError::Runtime(
+        _ => Err(DefError::runtime(
             "mock.with_var value must be a primitive (string, integer, float, or boolean)"
                 .to_string(),
         )),
@@ -236,10 +237,10 @@ fn primitive_to_string(value: &Value) -> DefResult<String> {
 fn single_string_arg(method: &str, args: Vec<Value>) -> DefResult<String> {
     match args.as_slice() {
         [Value::String(path)] => Ok(path.clone()),
-        [_] => Err(DefError::Runtime(format!(
+        [_] => Err(DefError::type_error(format!(
             "{method} expects a string path argument"
         ))),
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::type_error(format!(
             "{method} expects 1 argument, got {}",
             args.len()
         ))),

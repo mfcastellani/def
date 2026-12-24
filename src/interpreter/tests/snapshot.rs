@@ -308,7 +308,7 @@ def res as response(\n\
 res.assert_snapshot()";
     let error = run_with_mock_snapshot_error(&dir, script_assert);
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("$.id") && msg.contains("number") && msg.contains("boolean")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("$.id") && msg.message.contains("number") && msg.message.contains("boolean")),
         "unexpected error: {error:?}"
     );
 }
@@ -347,7 +347,7 @@ def res as response(\n\
 res.assert_snapshot()";
     let error = run_with_mock_snapshot_error(&dir, script_assert);
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("missing field") && msg.contains("active")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("missing field") && msg.message.contains("active")),
         "unexpected error: {error:?}"
     );
 }
@@ -379,7 +379,7 @@ def res as response(\n\
 res.assert_snapshot()";
     let error = run_with_mock_snapshot_error(&dir, script_assert);
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("status changed") && msg.contains("200") && msg.contains("503")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("status changed") && msg.message.contains("200") && msg.message.contains("503")),
         "unexpected error: {error:?}"
     );
 }
@@ -399,7 +399,7 @@ def res as response(\n\
 res.assert_snapshot()";
     let error = run_with_mock_snapshot_error(&dir, script);
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("no snapshot 'snapshots/get-api-example-com-new'")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("no snapshot 'snapshots/get-api-example-com-new'")),
         "unexpected error: {error:?}"
     );
 }
@@ -507,12 +507,12 @@ fn mock_from_snapshot_reports_missing_snapshot() {
     let dir = temp_dir();
     let error = interpret_error("def m as mock(GET, \"https://a.example/none\").from_snapshot()", &dir);
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.starts_with("mock.from_snapshot: no snapshot 'snapshots/get-a-example-none' for GET https://a.example/none")),
+        matches!(&error, DefError::Runtime(m) if m.message.starts_with("mock.from_snapshot: no snapshot 'snapshots/get-a-example-none' for GET https://a.example/none")),
         "{error:?}"
     );
     let error = interpret_error("def m as mock(GET, \"/x\").from_snapshot(\"snapshots/nope\")", &dir);
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.contains("snapshot") && m.contains("nope.sdef")),
+        matches!(&error, DefError::Runtime(m) if m.message.contains("snapshot") && m.message.contains("nope.sdef")),
         "{error:?}"
     );
 }
@@ -539,7 +539,7 @@ fn snapshot_script(content_type: &str, body: &str, ignore: &str) -> String {
 
 fn runtime_message(error: DefError) -> String {
     match error {
-        DefError::Runtime(m) => m,
+        DefError::Runtime(m) => m.message,
         other => panic!("expected runtime error, got {other:?}"),
     }
 }

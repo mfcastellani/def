@@ -10,7 +10,7 @@ use crate::ast::{
     FunctionDefinition, IfStatement, ImportDefinition, InterpolatedPart, MatchArm, Program, Statement, Stmt, Type,
     UnaryOperator, VariableDefinition, WhileLoop,
 };
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
 use crate::value::{FileMode, FileValue, MockValue, ResponseValue, Value};
@@ -47,7 +47,7 @@ use values::{
     describe_value, pattern_matches, printable_value, values_equal,
 };
 
-pub(crate) use values::{literal_value, resolve_import_path, undefined_identifier_message};
+pub(crate) use values::{literal_value, resolve_import_path, undefined_identifier};
 
 pub(super) struct ScopeFrame {
     pub(super) vars: HashMap<String, Value>,
@@ -78,6 +78,9 @@ pub struct Interpreter {
     params: HashMap<String, String>,
     file_states: HashMap<String, FileState>,
     dry_run_skipped: Vec<String>,
+    /// `def check`: errors of top-level statements, collected so one failing
+    /// statement does not hide the problems after it.
+    dry_run_errors: Vec<DefError>,
     /// Call count per mock id, for response sequences (`.then_reply(...)`).
     mock_calls: MockCalls,
     /// `def run --update-snapshots`.
@@ -97,6 +100,7 @@ impl Default for Interpreter {
             params: HashMap::new(),
             file_states: HashMap::new(),
             dry_run_skipped: Vec::new(),
+            dry_run_errors: Vec::new(),
             mock_calls: MockCalls::new(),
             update_snapshots: false,
         }
@@ -157,21 +161,40 @@ impl Interpreter {
         let mut scopes = Vec::new();
 
         for stmt in &program.statements {
-            last_value = self
-                .execute_statement_tolerant(&stmt.inner, &mut scopes, false)
+            let result = self
+                .execute_statement_tolerant(stmt, &mut scopes, false)
                 .map_err(|e| match e {
                     DefError::LoopBreak => {
-                        DefError::Runtime("break() called outside of a loop".to_string())
+                        self.locate(DefError::runtime("break() called outside of a loop"), stmt)
                     }
                     DefError::LoopNext => {
-                        DefError::Runtime("next() called outside of a loop".to_string())
+                        self.locate(DefError::runtime("next() called outside of a loop"), stmt)
                     }
-                    e if self.source_file.is_empty() => e,
-                    e => e.at_location(stmt.line, &self.source_file),
-                })?;
+                    e => e,
+                });
+            match result {
+                Ok(value) => last_value = value,
+                // `def check` keeps going: what the failed statement would
+                // have defined or changed becomes unknown, so the statements
+                // after it are still checked without cascading errors.
+                Err(error) if self.dry_run => {
+                    self.forget_statement_effects(&stmt.inner, &mut scopes);
+                    self.dry_run_errors.push(error);
+                }
+                Err(error) => return Err(error),
+            }
         }
 
-        Ok(last_value)
+        match self.dry_run_errors.first() {
+            Some(error) => Err(error.clone()),
+            None => Ok(last_value),
+        }
+    }
+
+    /// Every error `def check` collected from top-level statements, in order.
+    /// `interpret` returns the first of them.
+    pub fn dry_run_errors(&self) -> &[DefError] {
+        &self.dry_run_errors
     }
 
     fn execute_statement(
@@ -258,9 +281,10 @@ impl Interpreter {
 
         if let Some(current) = get_scoped_variable(scopes, name).cloned() {
             if is_scoped_const(scopes, name) {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "cannot assign to const variable '{name}'"
-                )));
+                ))
+                .with_code(ErrorCode::ConstAssignment).with_focus(name));
             }
             let value = self.apply_assignment_operator(name, current.clone(), operator, value)?;
             let value = coerce_assignment(name, &current, value)?;
@@ -269,15 +293,17 @@ impl Interpreter {
         }
 
         let Some(current) = self.variables.get(name) else {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid assignment: undefined variable '{name}'"
-            )));
+            ))
+            .with_code(ErrorCode::UndefinedVariable).with_focus(name));
         };
 
         if self.const_vars.contains(name) {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "cannot assign to const variable '{name}'"
-            )));
+            ))
+            .with_code(ErrorCode::ConstAssignment).with_focus(name));
         }
 
         let value = self.apply_assignment_operator(name, current.clone(), operator, value)?;
@@ -299,18 +325,21 @@ impl Interpreter {
         let module = self
             .imports
             .get_mut(object)
-            .ok_or_else(|| DefError::Runtime(format!("undefined import '{object}'")))?;
+            .ok_or_else(|| DefError::runtime(format!("undefined import '{object}'"))
+            .with_code(ErrorCode::UndefinedImport).with_focus(object))?;
 
         let Some(current) = module.variables.get(member) else {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid assignment: undefined imported variable '{object}.{member}'"
-            )));
+            ))
+            .with_code(ErrorCode::UndefinedVariable).with_focus(member));
         };
 
         if module.const_vars.contains(member) {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "cannot assign to const imported variable '{object}.{member}'"
-            )));
+            ))
+            .with_code(ErrorCode::ConstAssignment).with_focus(member));
         }
 
         let value = apply_assignment_operator(
@@ -344,7 +373,7 @@ impl Interpreter {
     ) -> DefResult<Value> {
         let iterable = self.evaluate_expression(&for_loop.iterable, scopes)?;
         let Value::Array(items) = iterable else {
-            return Err(DefError::Runtime(
+            return Err(DefError::type_error(
                 "for loop expects an array expression".to_string(),
             ));
         };
@@ -354,7 +383,7 @@ impl Interpreter {
         'outer: for item in items {
             scopes.push(ScopeFrame::with_vars(HashMap::from([(for_loop.variable.clone(), item)])));
             for stmt in &for_loop.body {
-                match self.execute_statement_tolerant(&stmt.inner, scopes, false) {
+                match self.execute_statement_tolerant(stmt, scopes, false) {
                     Ok(v) => last_value = v,
                     Err(DefError::LoopBreak) => {
                         scopes.pop();
@@ -383,7 +412,7 @@ impl Interpreter {
         loop {
             let condition = self.evaluate_expression(&while_loop.condition, scopes)?;
             let Value::Boolean(condition) = condition else {
-                return Err(DefError::Runtime(
+                return Err(DefError::runtime(
                     "while condition must evaluate to boolean".to_string(),
                 ));
             };
@@ -394,7 +423,7 @@ impl Interpreter {
             scopes.push(ScopeFrame::new());
             let mut break_loop = false;
             for stmt in &while_loop.body {
-                match self.execute_statement_tolerant(&stmt.inner, scopes, false) {
+                match self.execute_statement_tolerant(stmt, scopes, false) {
                     Ok(v) => last_value = v,
                     Err(DefError::LoopBreak) => {
                         break_loop = true;
@@ -423,7 +452,7 @@ impl Interpreter {
     ) -> DefResult<Value> {
         let condition = self.evaluate_expression(&if_statement.condition, scopes)?;
         let Value::Boolean(condition) = condition else {
-            return Err(DefError::Runtime(
+            return Err(DefError::runtime(
                 "if condition must evaluate to boolean".to_string(),
             ));
         };
@@ -452,7 +481,7 @@ impl Interpreter {
         let mut last_value = Value::Null;
         for (index, stmt) in body.iter().enumerate() {
             let propagate_unknown = index + 1 == body.len();
-            last_value = self.execute_statement_tolerant(&stmt.inner, scopes, propagate_unknown)?;
+            last_value = self.execute_statement_tolerant(stmt, scopes, propagate_unknown)?;
         }
         Ok(last_value)
     }
@@ -462,33 +491,55 @@ impl Interpreter {
     /// (`DefError::DryRunUnknown`), the statement is skipped instead of failing
     /// the check. A skipped `def` still declares its variable with the type's
     /// default value, so later statements don't report it as undefined.
+    ///
+    /// An error is positioned at this statement, unless a statement nested in
+    /// it (a block, a loop or function body) already did: the innermost
+    /// statement is the most precise location.
     pub(super) fn execute_statement_tolerant(
         &mut self,
-        statement: &Statement,
+        stmt: &Stmt,
         scopes: &mut ScopeStack,
         propagate_unknown: bool,
     ) -> DefResult<Value> {
-        match self.execute_statement(statement, scopes) {
+        match self.execute_statement(&stmt.inner, scopes) {
             Err(DefError::DryRunUnknown(what)) if self.dry_run && !propagate_unknown => {
-                if let Statement::VariableDefinition(variable) = statement {
-                    let unknown = Value::Unknown(variable.type_annotation.clone());
-                    if let Some(frame) = scopes.last_mut() {
-                        frame.vars.insert(variable.name.clone(), unknown);
-                    } else {
-                        self.variables.insert(variable.name.clone(), unknown);
-                    }
-                }
-                // Anything the skipped statement would have changed now holds
-                // a stale value: mark it unknown so it isn't asserted on.
-                let mut mutated = Vec::new();
-                collect_mutated_variables(statement, &mut mutated);
-                for name in mutated {
-                    self.mark_unknown(&name, scopes);
-                }
+                self.forget_statement_effects(&stmt.inner, scopes);
                 self.dry_run_skipped.push(what);
                 Ok(Value::Null)
             }
-            result => result,
+            Err(error) => Err(self.locate(error, stmt)),
+            ok => ok,
+        }
+    }
+
+    /// Positions `error` at `stmt` in this interpreter's file, keeping any
+    /// more precise position it already has.
+    fn locate(&self, error: DefError, stmt: &Stmt) -> DefError {
+        let error = error.locate(stmt);
+        if self.source_file.is_empty() {
+            error
+        } else {
+            error.in_file(&self.source_file)
+        }
+    }
+
+    /// Dry-run recovery for a statement that did not run to completion: a
+    /// `def` still declares its variable, with an unknown value, and anything
+    /// the statement would have changed now holds a stale value, so it is
+    /// marked unknown too and later statements don't assert on it.
+    fn forget_statement_effects(&mut self, statement: &Statement, scopes: &mut ScopeStack) {
+        if let Statement::VariableDefinition(variable) = statement {
+            let unknown = Value::Unknown(variable.type_annotation.clone());
+            if let Some(frame) = scopes.last_mut() {
+                frame.vars.insert(variable.name.clone(), unknown);
+            } else {
+                self.variables.insert(variable.name.clone(), unknown);
+            }
+        }
+        let mut mutated = Vec::new();
+        collect_mutated_variables(statement, &mut mutated);
+        for name in mutated {
+            self.mark_unknown(&name, scopes);
         }
     }
 
@@ -516,7 +567,7 @@ impl Interpreter {
         let path = resolve_import_path(&self.base_dir, &import.path);
         let path_str = path.to_string_lossy().into_owned();
         let source = fs::read_to_string(&path).map_err(|error| {
-            DefError::Runtime(format!("failed to import '{}': {error}", path.display()))
+            DefError::runtime(format!("failed to import '{}': {error}", path.display()))
         })?;
 
         let mut lexer = Lexer::new(&source);
@@ -548,7 +599,7 @@ impl Interpreter {
         };
 
         let content = fs::read_to_string(&path).map_err(|error| {
-            DefError::Runtime(format!(
+            DefError::runtime(format!(
                 "failed to read env file '{}': {error}",
                 path.display()
             ))
@@ -618,7 +669,7 @@ impl Interpreter {
                     "READ" => FileMode::Read,
                     "WRITE" => FileMode::Write,
                     "APPEND" => FileMode::Append,
-                    _ => return Err(DefError::Runtime(format!(
+                    _ => return Err(DefError::runtime(format!(
                         "invalid file mode '{mode}'; expected READ, WRITE, or APPEND"
                     ))),
                 };
@@ -631,7 +682,7 @@ impl Interpreter {
             Expression::Mock { method, url } => {
                 let url_val = self.evaluate_expression(url, scopes)?;
                 let Value::String(url) = url_val else {
-                    return Err(DefError::Runtime("mock URL must be a string".to_string()));
+                    return Err(DefError::runtime("mock URL must be a string".to_string()));
                 };
                 Ok(Value::Mock(crate::value::MockValue {
                     id: next_mock_id(),
@@ -658,7 +709,7 @@ impl Interpreter {
                     };
                 }
 
-                Err(DefError::Runtime(undefined_identifier_message(name)))
+                Err(undefined_identifier(name))
             }
             Expression::Binary {
                 left,
@@ -692,7 +743,7 @@ impl Interpreter {
             Expression::Index { object, index } => self.evaluate_index(object, index, scopes),
             Expression::Match { value, arms } => self.evaluate_match(value, arms, scopes),
             Expression::Block(stmts) => self.execute_block(stmts, scopes),
-            Expression::Range { .. } => Err(DefError::Runtime(  // only valid inside range()
+            Expression::Range { .. } => Err(DefError::runtime(  // only valid inside range()
                 "range expression is only valid as an argument to range()".to_string(),
             )),
         }
@@ -704,7 +755,7 @@ impl Interpreter {
         scopes: &mut ScopeStack,
     ) -> DefResult<Value> {
         if items.len() != 2 {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::type_error(format!(
                 "tuple expects 2 arguments, got {}",
                 items.len()
             )));
@@ -712,12 +763,12 @@ impl Interpreter {
 
         let key = self.evaluate_expression(&items[0], scopes)?;
         let Value::String(key) = key else {
-            return Err(DefError::Runtime("tuple key must be a string".to_string()));
+            return Err(DefError::runtime("tuple key must be a string".to_string()));
         };
 
         let value = self.evaluate_expression(&items[1], scopes)?;
         if !is_valid_tuple_value(&value) {
-            return Err(DefError::Runtime(
+            return Err(DefError::runtime(
                 "tuple value must be string, integer, float or boolean".to_string(),
             ));
         }
@@ -752,7 +803,7 @@ impl Interpreter {
         }
 
         let object = self.evaluate_expression(object, scopes)?;
-        Err(DefError::Runtime(format!(
+        Err(DefError::runtime(format!(
             "undefined member '{member}' on {}",
             describe_value(&object)
         )))
@@ -761,12 +812,14 @@ impl Interpreter {
     fn get_import_member(&self, object: &str, member: &str) -> DefResult<Value> {
         self.imports
             .get(object)
-            .ok_or_else(|| DefError::Runtime(format!("undefined import '{object}'")))?
+            .ok_or_else(|| DefError::runtime(format!("undefined import '{object}'"))
+            .with_code(ErrorCode::UndefinedImport).with_focus(object))?
             .variables
             .get(member)
             .cloned()
             .ok_or_else(|| {
-                DefError::Runtime(format!("undefined imported member '{object}.{member}'"))
+                DefError::runtime(format!("undefined imported member '{object}.{member}'"))
+                .with_code(ErrorCode::UndefinedIdentifier).with_focus(member)
             })
             .and_then(|value| match value {
                 Value::Unknown(_) => Err(DefError::DryRunUnknown(format!("'{object}.{member}'"))),
@@ -786,14 +839,14 @@ impl Interpreter {
             }
             Value::Response(r) => r,
             _ => {
-                return Err(DefError::Runtime(
+                return Err(DefError::runtime(
                     "expect is only available on response values".to_string(),
                 ))
             }
         };
 
         if args.len() != 1 {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "expect takes 1 predicate, got {}",
                 args.len()
             )));
@@ -824,16 +877,17 @@ impl Interpreter {
         scopes.pop();
 
         let Value::Boolean(passed) = result? else {
-            return Err(DefError::Runtime(
+            return Err(DefError::runtime(
                 "expect predicate must evaluate to a boolean".to_string(),
             ));
         };
 
         if !passed {
             let predicate = format_predicate(&args[0]);
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "expect({predicate}) failed: status={status}, ok={ok}, duration={duration}ms"
-            )));
+            ))
+            .with_code(ErrorCode::ExpectationFailed).with_focus("expect"));
         }
 
         Ok(object)
@@ -855,7 +909,7 @@ impl Interpreter {
         for arg in args {
             if name == "with_var" {
                 let Expression::Identifier(var_name) = arg else {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "request.with_var expects a variable identifier".to_string(),
                     ));
                 };
@@ -879,7 +933,8 @@ impl Interpreter {
                 return self
                     .imports
                     .get_mut(object_name)
-                    .ok_or_else(|| DefError::Runtime(format!("undefined import '{object_name}'")))?
+                    .ok_or_else(|| DefError::runtime(format!("undefined import '{object_name}'"))
+                    .with_code(ErrorCode::UndefinedImport).with_focus(object_name))?
                     .call_user_function_with_values(name, values);
             }
         }
@@ -893,7 +948,7 @@ impl Interpreter {
             }
             if name == "push" {
                 if is_scoped_const(scopes, object_name) || self.const_vars.contains(object_name) {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::runtime(format!(
                         "cannot call push() on const array '{object_name}'"
                     )));
                 }
@@ -961,13 +1016,13 @@ impl Interpreter {
             Value::File(file_val) => {
                 if name == "path" {
                     if values.len() != 1 {
-                        return Err(DefError::Runtime(format!(
+                        return Err(DefError::type_error(format!(
                             "file.path expects 1 argument, got {}",
                             values.len()
                         )));
                     }
                     let Value::String(path) = values.into_iter().next().unwrap() else {
-                        return Err(DefError::Runtime(
+                        return Err(DefError::type_error(
                             "file.path expects a string argument".to_string(),
                         ));
                     };
@@ -975,12 +1030,12 @@ impl Interpreter {
                     updated.path = Some(path);
                     Ok(Value::File(updated))
                 } else {
-                    Err(DefError::Runtime(format!(
+                    Err(DefError::runtime(format!(
                         "file method '{name}' must be called on a named file variable, not an inline expression"
                     )))
                 }
             }
-            _ => Err(DefError::Runtime(format!(
+            _ => Err(DefError::runtime(format!(
                 "member function '{name}' is only available on request, response, array, tuple, datetime, string, integer, float, mock, or file values"
             ))),
         }
@@ -996,11 +1051,11 @@ impl Interpreter {
             Value::RequestHandle(request_name) => {
                 let base_dir = self.base_dir.clone();
                 let request = self.variables.get_mut(&request_name).ok_or_else(|| {
-                    DefError::Runtime(format!("undefined request '{request_name}'"))
+                    DefError::runtime(format!("undefined request '{request_name}'"))
                 })?;
 
                 let Value::Request(request) = request else {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::runtime(format!(
                         "member function '{request_name}.{name}' is only available on request values"
                     )));
                 };
@@ -1031,7 +1086,7 @@ impl Interpreter {
                     RequestMethodResult::Value(value) => value,
                 })
             }
-            _ => Err(DefError::Runtime(format!(
+            _ => Err(DefError::runtime(format!(
                 "member function '{name}' is only available on request values"
             ))),
         }
@@ -1046,7 +1101,7 @@ impl Interpreter {
         if let Some(Value::File(fv)) = self.variables.get(var_name) {
             return Ok(fv.clone());
         }
-        Err(DefError::Runtime(format!(
+        Err(DefError::runtime(format!(
             "undefined file variable '{var_name}'"
         )))
     }
@@ -1068,7 +1123,7 @@ impl Interpreter {
                 .insert(var_name.to_string(), Value::File(file_val));
             return Ok(());
         }
-        Err(DefError::Runtime(format!(
+        Err(DefError::runtime(format!(
             "undefined file variable '{var_name}'"
         )))
     }
@@ -1083,13 +1138,13 @@ impl Interpreter {
         match method {
             "path" => {
                 if args.len() != 1 {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.path expects 1 argument, got {}",
                         args.len()
                     )));
                 }
                 let Value::String(path) = args.into_iter().next().unwrap() else {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "file.path expects a string argument".to_string(),
                     ));
                 };
@@ -1100,19 +1155,19 @@ impl Interpreter {
             }
             "open" => {
                 if !args.is_empty() {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.open expects 0 arguments, got {}",
                         args.len()
                     )));
                 }
                 let fv = self.get_file_value(scopes, var_name)?;
                 if fv.is_open {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::runtime(format!(
                         "file '{var_name}' is already open"
                     )));
                 }
                 let path_str = fv.path.as_ref().ok_or_else(|| {
-                    DefError::Runtime(format!(
+                    DefError::runtime(format!(
                         "file '{var_name}' has no path set; call .path(\"...\") first"
                     ))
                 })?;
@@ -1128,7 +1183,7 @@ impl Interpreter {
                     match fv.mode {
                         FileMode::Read => {
                             let file = File::open(&full_path).map_err(|e| {
-                                DefError::Runtime(format!(
+                                DefError::runtime(format!(
                                     "cannot open '{}' for reading: {e}",
                                     full_path.display()
                                 ))
@@ -1139,7 +1194,7 @@ impl Interpreter {
                         }
                         FileMode::Write => {
                             let file = File::create(&full_path).map_err(|e| {
-                                DefError::Runtime(format!(
+                                DefError::runtime(format!(
                                     "cannot open '{}' for writing: {e}",
                                     full_path.display()
                                 ))
@@ -1152,7 +1207,7 @@ impl Interpreter {
                                 .create(true)
                                 .open(&full_path)
                                 .map_err(|e| {
-                                    DefError::Runtime(format!(
+                                    DefError::runtime(format!(
                                         "cannot open '{}' for appending: {e}",
                                         full_path.display()
                                     ))
@@ -1169,13 +1224,13 @@ impl Interpreter {
             }
             "eof" => {
                 if !args.is_empty() {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.eof expects 0 arguments, got {}",
                         args.len()
                     )));
                 }
                 let state = self.file_states.get_mut(var_name).ok_or_else(|| {
-                    DefError::Runtime(format!("file '{var_name}' is not open; call .open() first"))
+                    DefError::runtime(format!("file '{var_name}' is not open; call .open() first"))
                 })?;
                 match state {
                     // Look ahead instead of waiting for a read to come back
@@ -1185,27 +1240,27 @@ impl Interpreter {
                         .reader
                         .fill_buf()
                         .map(|buffer| Value::Boolean(buffer.is_empty()))
-                        .map_err(|e| DefError::Runtime(format!("eof error: {e}"))),
-                    _ => Err(DefError::Runtime(
+                        .map_err(|e| DefError::runtime(format!("eof error: {e}"))),
+                    _ => Err(DefError::runtime(
                         "file.eof is only available for files opened in READ mode".to_string(),
                     )),
                 }
             }
             "read_line" => {
                 if !args.is_empty() {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.read_line expects 0 arguments, got {}",
                         args.len()
                     )));
                 }
                 let state = self.file_states.get_mut(var_name).ok_or_else(|| {
-                    DefError::Runtime(format!("file '{var_name}' is not open; call .open() first"))
+                    DefError::runtime(format!("file '{var_name}' is not open; call .open() first"))
                 })?;
                 match state {
                     FileState::Read(rs) => {
                         let mut line = String::new();
                         let bytes = rs.reader.read_line(&mut line).map_err(|e| {
-                            DefError::Runtime(format!("read_line error: {e}"))
+                            DefError::runtime(format!("read_line error: {e}"))
                         })?;
                         if bytes == 0 {
                             Ok(Value::String(String::new()))
@@ -1219,7 +1274,7 @@ impl Interpreter {
                             Ok(Value::String(line))
                         }
                     }
-                    _ => Err(DefError::Runtime(
+                    _ => Err(DefError::runtime(
                         "file.read_line is only available for files opened in READ mode"
                             .to_string(),
                     )),
@@ -1227,51 +1282,51 @@ impl Interpreter {
             }
             "read_all" => {
                 if !args.is_empty() {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.read_all expects 0 arguments, got {}",
                         args.len()
                     )));
                 }
                 let state = self.file_states.get_mut(var_name).ok_or_else(|| {
-                    DefError::Runtime(format!("file '{var_name}' is not open; call .open() first"))
+                    DefError::runtime(format!("file '{var_name}' is not open; call .open() first"))
                 })?;
                 match state {
                     FileState::Read(rs) => {
                         let mut content = String::new();
                         rs.reader.read_to_string(&mut content).map_err(|e| {
-                            DefError::Runtime(format!("read_all error: {e}"))
+                            DefError::runtime(format!("read_all error: {e}"))
                         })?;
                         Ok(Value::String(content))
                     }
-                    _ => Err(DefError::Runtime(
+                    _ => Err(DefError::runtime(
                         "file.read_all is only available for files opened in READ mode".to_string(),
                     )),
                 }
             }
             "write" => {
                 if args.len() != 1 {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.write expects 1 argument, got {}",
                         args.len()
                     )));
                 }
                 let Value::String(content) = args.into_iter().next().unwrap() else {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "file.write expects a string argument".to_string(),
                     ));
                 };
                 let state = self.file_states.get_mut(var_name).ok_or_else(|| {
-                    DefError::Runtime(format!("file '{var_name}' is not open; call .open() first"))
+                    DefError::runtime(format!("file '{var_name}' is not open; call .open() first"))
                 })?;
                 match state {
                     FileState::Write(w) | FileState::Append(w) => {
                         w.write_all(content.as_bytes()).map_err(|e| {
-                            DefError::Runtime(format!("file.write error: {e}"))
+                            DefError::runtime(format!("file.write error: {e}"))
                         })?;
                         Ok(Value::Null)
                     }
                     FileState::DryRunStub => Ok(Value::Null),
-                    _ => Err(DefError::Runtime(
+                    _ => Err(DefError::runtime(
                         "file.write is only available for files opened in WRITE or APPEND mode"
                             .to_string(),
                     )),
@@ -1279,23 +1334,23 @@ impl Interpreter {
             }
             "flush" => {
                 if !args.is_empty() {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.flush expects 0 arguments, got {}",
                         args.len()
                     )));
                 }
                 let state = self.file_states.get_mut(var_name).ok_or_else(|| {
-                    DefError::Runtime(format!("file '{var_name}' is not open; call .open() first"))
+                    DefError::runtime(format!("file '{var_name}' is not open; call .open() first"))
                 })?;
                 match state {
                     FileState::Write(w) | FileState::Append(w) => {
                         w.flush().map_err(|e| {
-                            DefError::Runtime(format!("file.flush error: {e}"))
+                            DefError::runtime(format!("file.flush error: {e}"))
                         })?;
                         Ok(Value::Null)
                     }
                     FileState::DryRunStub => Ok(Value::Null),
-                    _ => Err(DefError::Runtime(
+                    _ => Err(DefError::runtime(
                         "file.flush is only available for files opened in WRITE or APPEND mode"
                             .to_string(),
                     )),
@@ -1303,7 +1358,7 @@ impl Interpreter {
             }
             "close" => {
                 if !args.is_empty() {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "file.close expects 0 arguments, got {}",
                         args.len()
                     )));
@@ -1312,7 +1367,7 @@ impl Interpreter {
                     match state {
                         FileState::Write(mut w) | FileState::Append(mut w) => {
                             w.flush().map_err(|e| {
-                                DefError::Runtime(format!("file.close flush error: {e}"))
+                                DefError::runtime(format!("file.close flush error: {e}"))
                             })?;
                         }
                         FileState::Read(_) => {}
@@ -1324,9 +1379,10 @@ impl Interpreter {
                 self.set_file_value(scopes, var_name, fv)?;
                 Ok(Value::Null)
             }
-            _ => Err(DefError::Runtime(format!(
+            _ => Err(DefError::runtime(format!(
                 "undefined file method '{method}'"
-            ))),
+            ))
+            .with_code(ErrorCode::UndefinedMethod).with_focus(method)),
         }
     }
 
@@ -1339,7 +1395,7 @@ impl Interpreter {
         if let Some(Value::Response(r)) = self.variables.get(var_name) {
             return Ok(r.clone());
         }
-        Err(DefError::Runtime(format!(
+        Err(DefError::runtime(format!(
             "undefined response variable '{var_name}'"
         )))
     }
@@ -1363,7 +1419,7 @@ impl Interpreter {
                 .insert(var_name.to_string(), Value::Response(response));
             return Ok(());
         }
-        Err(DefError::Runtime(format!(
+        Err(DefError::runtime(format!(
             "undefined response variable '{var_name}'"
         )))
     }
@@ -1396,7 +1452,7 @@ impl Interpreter {
             };
 
             if frame.consts.contains(object_name) {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "cannot call '{name}()' on const datetime '{object_name}'"
                 )));
             }
@@ -1424,7 +1480,7 @@ impl Interpreter {
         };
 
         if self.const_vars.contains(object_name) {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "cannot call '{name}()' on const datetime '{object_name}'"
             )));
         }
@@ -1452,7 +1508,7 @@ impl Interpreter {
             }
         }
 
-        Err(DefError::Runtime(format!(
+        Err(DefError::runtime(format!(
             "match expression did not match value {} (add a `_ => ...` arm as a fallback)",
             describe_value(&value)
         )))
@@ -1502,7 +1558,12 @@ fn collect_mutated_variables(statement: &Statement, out: &mut Vec<String>) {
                 out.push(name.clone());
             }
         }
-        Statement::Expression(Expression::MemberFunctionCall { object, .. }) => {
+        Statement::Expression(Expression::MemberFunctionCall { object, name: method, .. }) => {
+            // A failed or skipped check leaves the value it checked as it was.
+            const READ_ONLY_METHODS: &[&str] = &["expect", "assert_snapshot", "inspect"];
+            if READ_ONLY_METHODS.contains(&method.as_str()) {
+                return;
+            }
             if let Expression::Identifier(name) = object.as_ref() {
                 out.push(name.clone());
             }
@@ -1534,18 +1595,20 @@ fn assign_scoped_variable(scopes: &mut ScopeStack, name: &str, value: Value) -> 
     for frame in scopes.iter_mut().rev() {
         if frame.vars.contains_key(name) {
             if frame.consts.contains(name) {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "cannot assign to const variable '{name}'"
-                )));
+                ))
+                .with_code(ErrorCode::ConstAssignment).with_focus(name));
             }
             frame.vars.insert(name.to_string(), value);
             return Ok(());
         }
     }
 
-    Err(DefError::Runtime(format!(
+    Err(DefError::runtime(format!(
         "invalid assignment: undefined local variable '{name}'"
-    )))
+    ))
+    .with_code(ErrorCode::UndefinedVariable).with_focus(name))
 }
 
 fn format_predicate(expr: &Expression) -> String {

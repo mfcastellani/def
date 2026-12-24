@@ -28,7 +28,7 @@ fn while_loop_skips_body_when_condition_false() {
 fn while_condition_must_be_boolean() {
     let error = interpret_error("while 1 do (\nprint(\"bad\")\n)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("condition must evaluate to boolean"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("condition must evaluate to boolean"))
     );
 }
 
@@ -100,7 +100,7 @@ fn next_skips_rest_of_for_iteration() {
 fn break_outside_loop_errors() {
     let error = interpret_error("break()", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("break() called outside of a loop")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("break() called outside of a loop")),
         "unexpected error: {error:?}"
     );
 }
@@ -109,7 +109,7 @@ fn break_outside_loop_errors() {
 fn next_outside_loop_errors() {
     let error = interpret_error("next()", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("next() called outside of a loop")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("next() called outside of a loop")),
         "unexpected error: {error:?}"
     );
 }
@@ -118,7 +118,7 @@ fn next_outside_loop_errors() {
 fn break_with_args_errors() {
     let error = interpret_error("while true do (\nbreak(1)\n)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("break() takes no arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("break() takes no arguments")),
         "unexpected error: {error:?}"
     );
 }
@@ -140,7 +140,7 @@ fn if_executes_then_or_else_branch() {
 fn if_condition_must_be_boolean() {
     let error = interpret_error("if 1 (\nprint(\"bad\")\n)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("condition must evaluate to boolean"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("condition must evaluate to boolean"))
     );
 }
 
@@ -151,7 +151,7 @@ fn block_variable_does_not_leak_from_if() {
         ".",
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("undefined identifier 'scoped'"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("undefined identifier 'scoped'"))
     );
 }
 
@@ -162,7 +162,7 @@ fn function_variable_does_not_leak_to_global_scope() {
         ".",
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("undefined identifier 'scoped'"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("undefined identifier 'scoped'"))
     );
 }
 
@@ -195,7 +195,7 @@ fn rejects_for_loop_over_non_array() {
         ".",
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("for loop expects an array"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("for loop expects an array"))
     );
 }
 
@@ -257,5 +257,5 @@ fn match_rejects_unmatched_value() {
     let tokens = lexer.tokenize().unwrap();
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
-    assert!(matches!(error, DefError::Runtime(message) if message.contains("did not match")));
+    assert!(matches!(error, DefError::Runtime(message) if message.message.contains("did not match")));
 }

@@ -17,20 +17,20 @@ fn evaluates_array_index_access() {
 #[test]
 fn rejects_array_index_out_of_range() {
     let error = interpret_error("def names as array(\"Marcelo\")\nnames[1]", ".");
-    assert!(matches!(error, DefError::Runtime(message) if message.contains("out of range")));
+    assert!(matches!(error, DefError::Runtime(message) if message.message.contains("out of range")));
 }
 
 #[test]
 fn rejects_negative_array_index() {
     let error = interpret_error("def names as array(\"Marcelo\")\nnames[-1]", ".");
-    assert!(matches!(error, DefError::Runtime(message) if message.contains("non-negative")));
+    assert!(matches!(error, DefError::Runtime(message) if message.message.contains("non-negative")));
 }
 
 #[test]
 fn rejects_non_integer_array_index() {
     let error = interpret_error("def names as array(\"Marcelo\")\nnames[\"0\"]", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("index must be an integer"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("index must be an integer"))
     );
 }
 
@@ -39,7 +39,7 @@ fn rejects_index_access_on_non_array() {
     // Strings are indexable since string methods were added; integers are not.
     let error = interpret_error("def n as integer(42)\nn[0]", ".");
     assert!(
-        matches!(&error, DefError::Runtime(message) if message.contains("only available on array and string values")),
+        matches!(&error, DefError::Runtime(message) if message.message.contains("only available on array and string values")),
         "{error:?}"
     );
 }
@@ -60,17 +60,17 @@ fn evaluates_tuple_key_and_value() {
 #[test]
 fn rejects_tuple_with_wrong_argument_count() {
     let error = interpret_error("def age as tuple(\"Age\")", ".");
-    assert!(matches!(error, DefError::Runtime(message) if message.contains("tuple expects 2")));
+    assert!(matches!(error, DefError::Runtime(message) if message.message.contains("tuple expects 2")));
 
     let error = interpret_error("def age as tuple(\"Age\", 48, true)", ".");
-    assert!(matches!(error, DefError::Runtime(message) if message.contains("tuple expects 2")));
+    assert!(matches!(error, DefError::Runtime(message) if message.message.contains("tuple expects 2")));
 }
 
 #[test]
 fn rejects_tuple_with_non_string_key() {
     let error = interpret_error("def age as tuple(10, 48)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("key must be a string"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("key must be a string"))
     );
 }
 
@@ -128,7 +128,7 @@ fn range_with_variable_bounds() {
 fn range_start_greater_than_end_errors() {
     let error = interpret_error("def a as array\na = range(5..1)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("must not be greater than end")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("must not be greater than end")),
         "unexpected error: {error:?}"
     );
 }
@@ -137,7 +137,7 @@ fn range_start_greater_than_end_errors() {
 fn range_non_integer_bounds_errors() {
     let error = interpret_error("def a as array\na = range(1.0..5.0)", ".");
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("bounds must be integers")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("bounds must be integers")),
         "unexpected error: {error:?}"
     );
 }

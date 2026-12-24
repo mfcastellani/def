@@ -63,7 +63,7 @@ fn mock_without_reply_errors() {
         ".",
     );
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("no reply configured")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("no reply configured")),
         "unexpected error: {error:?}"
     );
 }

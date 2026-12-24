@@ -68,7 +68,7 @@ fn body_matches_errors_on_invalid_regex() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid regex")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid regex")),
         "unexpected error: {error:?}"
     );
 }
@@ -79,7 +79,7 @@ fn body_matches_errors_on_wrong_arg_count() {
         call_response_method(html_response("<p>x</p>"), "body_matches", vec![], Path::new("."), false)
             .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.body_matches expects 1 argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.body_matches expects 1 argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -149,7 +149,7 @@ fn html_errors_on_invalid_selector() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid CSS selector")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid CSS selector")),
         "unexpected error: {error:?}"
     );
 }
@@ -250,7 +250,7 @@ fn html_attr_errors_on_wrong_arg_count() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.html_attr expects 2 arguments")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.html_attr expects 2 arguments")),
         "unexpected error: {error:?}"
     );
 }

@@ -5,7 +5,9 @@
 #   ./examples/run_all.sh --skip-http  # skip `def run` for examples that need the network
 #
 # Examples are discovered automatically, so a new .def file is covered without
-# editing this script. Only two lists are maintained by hand:
+# editing this script. Files under examples/check_errors/ are intentionally
+# invalid: `def check` must fail on each of them with exactly the output saved
+# in its .expected file. Only two lists are maintained by hand:
 #   - MODULES:          files that are imported by other examples, not run directly
 #   - NETWORK_EXAMPLES: examples whose `def run` needs internet access
 # Every example (network or not) is also validated with `def check`, which
@@ -71,7 +73,12 @@ DEF="$REPO_ROOT/target/debug/def"
 examples=()
 while IFS= read -r file; do
   contains "$file" "${MODULES[@]}" || examples+=("$file")
-done < <(find examples -name '*.def' | LC_ALL=C sort)
+done < <(find examples -name '*.def' -not -path 'examples/check_errors/*' | LC_ALL=C sort)
+
+invalid_examples=()
+while IFS= read -r file; do
+  invalid_examples+=("$file")
+done < <(find examples/check_errors -name '*.def' | LC_ALL=C sort)
 
 # Also keep the VS Code extension's sample files valid: its README tells users
 # to open them to try the editor diagnostics.
@@ -91,6 +98,25 @@ for example in "${examples[@]}" "${samples[@]}"; do
     echo "FAILED  $example"
     echo "$output" | sed 's/^/        /'
     failures+=("check $example")
+  fi
+done
+
+echo
+echo "==> def check (${#invalid_examples[@]} intentionally invalid examples, must fail)"
+for example in "${invalid_examples[@]}"; do
+  expected_file="${example%.def}.expected"
+  if output=$("$DEF" check "$example" 2>&1); then
+    echo "FAILED  $example (def check passed, but this file must fail)"
+    failures+=("check-errors $example")
+  elif [[ ! -f "$expected_file" ]]; then
+    echo "FAILED  $example (missing $expected_file)"
+    failures+=("check-errors $example")
+  elif [[ "$output" != "$(cat "$expected_file")" ]]; then
+    echo "FAILED  $example (output differs from $expected_file)"
+    diff <(printf '%s\n' "$output") "$expected_file" | sed 's/^/        /'
+    failures+=("check-errors $example")
+  else
+    echo "ok      $example"
   fi
 done
 

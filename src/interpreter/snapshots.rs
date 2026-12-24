@@ -89,9 +89,8 @@ pub(super) fn validate_name(method: &str, name: &str) -> DefResult<()> {
     if valid {
         Ok(())
     } else {
-        Err(DefError::Runtime(format!(
-            "{method}: invalid snapshot name {name:?} — use letters, digits, '-', '_' and '.'"
-        )))
+        Err(DefError::runtime(format!("{method}: invalid snapshot name {name:?}"))
+            .with_hint("use letters, digits, '-', '_' and '.'"))
     }
 }
 
@@ -142,7 +141,7 @@ pub(super) fn read(dir: &Path, name: &str, method: &str, url: &str) -> Option<Re
 /// previous recording with a different body type are removed.
 pub(super) fn write(dir: &Path, name: &str, response: &ResponseValue) -> DefResult<()> {
     let io_error = |error: std::io::Error| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "snapshot: failed to write '{}': {error}",
             dir.join(name).display()
         ))
@@ -252,16 +251,16 @@ pub(super) fn compare(
     match actual_kind {
         BodyKind::Json if !snapshot.body.is_empty() && !actual.body.is_empty() => {
             let snapshot_json: serde_json::Value = serde_json::from_str(&snapshot.body)
-                .map_err(|_| DefError::Runtime("assert_snapshot: snapshot body is not valid JSON".to_string()))?;
+                .map_err(|_| DefError::runtime("assert_snapshot: snapshot body is not valid JSON".to_string()))?;
             let actual_json: serde_json::Value = serde_json::from_str(&actual.body)
-                .map_err(|_| DefError::Runtime("assert_snapshot: response body is not valid JSON".to_string()))?;
+                .map_err(|_| DefError::runtime("assert_snapshot: response body is not valid JSON".to_string()))?;
             compare_json(&snapshot_json, &actual_json, &mut vec![PathPart::Root], &patterns, &mut diffs);
         }
         BodyKind::Xml if !snapshot.body.is_empty() && !actual.body.is_empty() => {
             let snapshot_doc = roxmltree::Document::parse(&snapshot.body)
-                .map_err(|_| DefError::Runtime("assert_snapshot: snapshot body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("assert_snapshot: snapshot body is not valid XML".to_string()))?;
             let actual_doc = roxmltree::Document::parse(&actual.body)
-                .map_err(|_| DefError::Runtime("assert_snapshot: response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("assert_snapshot: response body is not valid XML".to_string()))?;
             compare_xml(snapshot_doc.root_element(), actual_doc.root_element(), "", &patterns, &mut diffs);
         }
         _ => {
@@ -304,7 +303,7 @@ impl IgnorePatterns {
                 BodyKind::Json => None,
                 BodyKind::Xml => None,
                 _ => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::runtime(format!(
                         "assert_snapshot: ignore paths apply to JSON and XML bodies; the response is {}",
                         kind.label()
                     )))
@@ -317,10 +316,11 @@ impl IgnorePatterns {
                     "an XML path like \"/user/updated\" or \"/user/@version\""
                 };
                 let article = if kind == BodyKind::Xml { "an" } else { "a" };
-                return Err(DefError::Runtime(format!(
-                    "assert_snapshot: invalid ignore path {pattern:?} for {article} {} body — expected {expected}",
+                return Err(DefError::runtime(format!(
+                    "assert_snapshot: invalid ignore path {pattern:?} for {article} {} body",
                     kind.label()
-                )));
+                ))
+                .with_hint(format!("expected {expected}")));
             };
             parsed.push(parts);
         }

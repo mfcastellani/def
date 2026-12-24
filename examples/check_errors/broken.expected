@@ -1,0 +1,38 @@
+error[undefined-identifier]: undefined identifier 'nmae'
+  --> examples/check_errors/broken.def:40:17
+   |
+40 | print("Hello, {{nmae}}")
+   |                 ^^^^
+   = hint: did you mean 'name'?
+
+error[undefined-function]: undefined function 'sum'
+  --> examples/check_errors/broken.def:44:22
+   |
+44 | def total as integer(sum(1, 2))
+   |                      ^^^
+
+error[undefined-method]: undefined integer method 'upper'
+  --> examples/check_errors/broken.def:50:5
+   |
+50 | age.upper()
+   |     ^^^^^
+
+error[expectation-failed]: expect(status == 200) failed: status=404, ok=false, duration=0ms
+  --> examples/check_errors/broken.def:72:5
+   |
+72 | res.expect(status == 200)
+   |     ^^^^^^
+
+error[assertion-failed]: assertion failed: expected no error, got not found
+  --> examples/check_errors/broken.def:75:1
+   |
+75 | assert(res.json("$.error") == null, "expected no error, got {{res.json(\"$.error\")}}")
+   | ^^^^^^
+
+error[undefined-identifier]: undefined identifier 'undefined_thing'
+  --> examples/check_errors/broken.def:81:9
+   |
+81 |   print(undefined_thing)
+   |         ^^^^^^^^^^^^^^^
+
+examples/check_errors/broken.def: 6 errors

@@ -1,7 +1,28 @@
+use crate::error::Span;
+
 #[derive(Debug, Clone)]
 pub struct Stmt {
     pub inner: Statement,
-    pub line: usize,
+    /// From the statement's first token to the last token on that line.
+    pub span: Span,
+    /// Every name the statement mentions directly (identifiers, function and
+    /// method names, names inside `{{...}}`), in source order, not counting
+    /// nested statements, which have their own. Errors about a name use it to
+    /// point at the name instead of at the start of the statement.
+    pub names: Vec<(String, Span)>,
+}
+
+impl Stmt {
+    /// A statement with no source position, for tests and synthesized code.
+    #[cfg(test)]
+    pub fn new(inner: Statement) -> Stmt {
+        Stmt { inner, span: Span::default(), names: Vec::new() }
+    }
+
+    /// Where `name` first appears in this statement.
+    pub fn span_of(&self, name: &str) -> Option<Span> {
+        self.names.iter().find(|(n, _)| n == name).map(|(_, span)| *span)
+    }
 }
 
 impl PartialEq for Stmt {

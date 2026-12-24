@@ -131,7 +131,7 @@ fn json_path_not_found_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("json path '$.missing' not found")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("json path '$.missing' not found")),
         "unexpected error: {error:?}"
     );
 }
@@ -147,7 +147,7 @@ fn json_invalid_body_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response body is not valid JSON")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response body is not valid JSON")),
         "unexpected error: {error:?}"
     );
 }
@@ -163,7 +163,7 @@ fn json_invalid_path_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid json path 'id'")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid json path 'id'")),
         "unexpected error: {error:?}"
     );
 }
@@ -179,7 +179,7 @@ fn json_invalid_path_empty_field_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid json path")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid json path")),
         "unexpected error: {error:?}"
     );
 }
@@ -195,7 +195,7 @@ fn json_invalid_path_unclosed_bracket_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid json path")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid json path")),
         "unexpected error: {error:?}"
     );
 }
@@ -211,7 +211,7 @@ fn json_invalid_path_empty_index_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid json path")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid json path")),
         "unexpected error: {error:?}"
     );
 }
@@ -227,7 +227,7 @@ fn json_invalid_path_non_numeric_index_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("invalid json path")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("invalid json path")),
         "unexpected error: {error:?}"
     );
 }
@@ -238,7 +238,7 @@ fn json_wrong_arg_count_errors() {
         call_response_method(json_response(r#"{"id":1}"#), "json", vec![], Path::new("."), false)
             .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.json expects 1 argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.json expects 1 argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -254,7 +254,7 @@ fn json_non_string_arg_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.json expects a string path argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.json expects a string path argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -304,7 +304,7 @@ fn json_exists_wrong_arg_count_errors() {
         call_response_method(json_response(r#"{"id":1}"#), "json_exists", vec![], Path::new("."), false)
             .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.json_exists expects 1 argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.json_exists expects 1 argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -320,7 +320,7 @@ fn json_exists_non_string_arg_errors() {
     )
     .unwrap_err();
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("response.json_exists expects a string path argument")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("response.json_exists expects a string path argument")),
         "unexpected error: {error:?}"
     );
 }
@@ -394,7 +394,8 @@ fn json_null_into_typed_variable_explains_how_to_handle_it() {
         ".",
     );
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.contains("got null — typed variables can't hold null")),
+        matches!(&error, DefError::Runtime(m) if m.message.ends_with("got null")
+            && m.hint.as_deref().is_some_and(|h| h.starts_with("typed variables can't hold null"))),
         "{error:?}"
     );
 }

@@ -206,7 +206,7 @@ fn request_with_var_rejects_non_primitive_value() {
         ".",
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("must be a string, integer, float, or boolean"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("must be a string, integer, float, or boolean"))
     );
 }
 
@@ -222,7 +222,7 @@ fn request_do_fails_on_unresolved_header_template() {
         dir.to_str().unwrap(),
     );
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("unresolved template variable") && msg.contains("accept")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("unresolved template variable") && msg.message.contains("accept")),
         "unexpected error: {error:?}"
     );
 }
@@ -240,7 +240,7 @@ fn request_do_fails_on_unresolved_body_template() {
         dir.to_str().unwrap(),
     );
     assert!(
-        matches!(&error, DefError::Runtime(msg) if msg.contains("unresolved template variable") && msg.contains("username")),
+        matches!(&error, DefError::Runtime(msg) if msg.message.contains("unresolved template variable") && msg.message.contains("username")),
         "unexpected error: {error:?}"
     );
 }
@@ -252,7 +252,7 @@ fn request_header_rejects_wrong_argument_count() {
         ".",
     );
     assert!(
-        matches!(&error, DefError::Runtime(message) if message.contains("request.header expects tuple(\"name\", value) or (\"name\", value)")),
+        matches!(&error, DefError::Runtime(message) if message.message.contains("request.header expects tuple(\"name\", value) or (\"name\", value)")),
         "{error:?}"
     );
 }
@@ -289,12 +289,12 @@ fn request_header_converts_numeric_and_boolean_values_in_both_forms() {
 fn request_header_rejects_non_string_name_and_non_primitive_value() {
     let error = interpret_error("def r as request(GET)\nr.header(1, \"x\")", ".");
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.contains("the name must be a string")),
+        matches!(&error, DefError::Runtime(m) if m.message.contains("the name must be a string")),
         "{error:?}"
     );
     let error = interpret_error("def r as request(GET)\nr.header(\"X\", array(1))", ".");
     assert!(
-        matches!(&error, DefError::Runtime(m) if m.contains("request.header value must be a string, integer, float, or boolean")),
+        matches!(&error, DefError::Runtime(m) if m.message.contains("request.header value must be a string, integer, float, or boolean")),
         "{error:?}"
     );
 }
@@ -307,7 +307,7 @@ fn request_headers_from_rejects_missing_file() {
         &dir,
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("headers_from") && message.contains("missing.hdef"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("headers_from") && message.message.contains("missing.hdef"))
     );
 }
 
@@ -324,7 +324,7 @@ fn request_headers_from_rejects_invalid_line_without_colon() {
         &dir,
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("line 2") && message.contains("expected 'Name: value'"))
+        matches!(error, DefError::Runtime(message) if message.to_string().contains("line 2") && message.to_string().contains("expected 'Name: value'"))
     );
 }
 
@@ -337,7 +337,7 @@ fn request_headers_from_rejects_empty_header_name() {
         &dir,
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("line 1") && message.contains("header name cannot be empty"))
+        matches!(error, DefError::Runtime(message) if message.to_string().contains("line 1") && message.to_string().contains("header name cannot be empty"))
     );
 }
 
@@ -348,6 +348,6 @@ fn request_status_requires_execution() {
     let program = Parser::new(tokens).parse_program().unwrap();
     let error = Interpreter::new().interpret(&program).unwrap_err();
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("has not been executed"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("has not been executed"))
     );
 }

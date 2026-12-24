@@ -12,13 +12,22 @@ Commands:
 
 Options:
   --param KEY=VALUE   Pass a named parameter to the script (repeatable)
+  --format text|json  Output format of `check` (default: text)
   --version           Print the version number
   --help              Show this help message
 ```
 
 ## run
 
-Executes a `.def` script. HTTP calls are made against the network. Prints errors with the line number and file name:
+Executes a `.def` script. HTTP calls are made against the network. It stops at the first error, which is shown the same way as by `check` (see [Every error at once](#every-error-at-once)):
+
+```
+error[assertion-failed]: assertion failed: POST /users should return 201, got 409
+  --> workflow.def:12:3
+   |
+12 |   assert(res.status() == 201, "POST /users should return 201, got {{res.status()}}")
+   |   ^^^^^^
+```
 
 ```bash
 def run workflow.def
@@ -36,7 +45,7 @@ Before running anything, `check` resolves names across the **whole** script and 
 
 ```def
 if false (
-  print(undefined_var)   // runtime error: undefined identifier 'undefined_var' at line 2
+  print(undefined_var)   // error[undefined-identifier]: undefined identifier 'undefined_var'
 )
 ```
 
@@ -60,17 +69,121 @@ Catches syntax errors, undefined variables and functions (on every path), unknow
 ```bash
 def check workflow.def
 # workflow.def: syntax ok
-
-def check broken.def
-# runtime error: unknown request method 'retry' at line 5 in 'broken.def'
 ```
 
-All errors include the line number and file name:
+### Every error at once
+
+`check` does not stop at the first problem. It reports all of them, in line order, so a broken script is fixed in one pass instead of one error per run:
 
 ```
-parser error: expected ')' after variable initializer at line 5 in 'workflow.def'
-runtime error: undefined identifier 'base_url' at line 12 in 'helpers.def'
+$ def check broken.def
+error[undefined-identifier]: undefined identifier 'nmae'
+ --> broken.def:3:17
+  |
+3 | print("Hello, {{nmae}}")
+  |                 ^^^^
+  = hint: did you mean 'name'?
+
+error[undefined-method]: undefined integer method 'upper'
+ --> broken.def:5:5
+  |
+5 | age.upper()
+  |     ^^^^^
+
+error[expectation-failed]: expect(status == 200) failed: status=404, ok=false, duration=0ms
+ --> broken.def:8:5
+  |
+8 | res.expect(status == 200)
+  |     ^^^^^^
+
+broken.def: 3 errors
 ```
+
+Each error shows:
+
+- `error[code]` and the message. The code is stable; see the [list of codes](#json-output).
+- `-->` and the position as `file:line:column`, which editors and terminals turn into a link.
+- The source line, with `^` under the exact text the error is about: the unknown name, the method, the unexpected character. When an error is not about one name (a division by zero, say), it underlines the statement.
+- `= hint:` when the likely fix is known: a close name for a typo, or DefLang's spelling of something from another language (`{ }` blocks, `&&`, `||`, `!`, `;`, `nil`).
+
+Positions are precise inside strings too: a name inside a `{{...}}` placeholder is underlined where it is. An error inside a block, a loop or a function points at the statement inside it that failed, and an error inside an imported module names that module's file and line. Colors are used when stderr is a terminal; set `NO_COLOR` to turn them off.
+
+How far it gets depends on the kind of problem:
+
+- **Syntax errors** are reported for every statement that does not parse; `check` then skips to the next statement. Nothing runs while there are syntax errors, since the program is incomplete. An unclosed `(` or `[` swallows the rest of the file, so it is one error, not many.
+- **Name errors** (undefined variables and functions) are reported everywhere, one per statement.
+- **Dry-run errors** (failing assertions, unknown methods, type errors, …) are reported once per top-level statement. What a failed statement would have defined or changed becomes *unknown*, exactly like a value from a live response, so the statements that depend on it are skipped rather than reported as failures of their own.
+
+The exit code is `1` when there is at least one error, `0` otherwise.
+
+[`examples/check_errors/broken.def`](../examples/check_errors/broken.def) is an intentionally invalid script that shows each kind of report; its expected output is checked by `examples/run_all.sh`.
+
+### JSON output
+
+`--format json` prints a single JSON object on stdout, for editors, CI scripts and AI agents that fix their own scripts:
+
+```bash
+def check broken.def --format json
+```
+
+```json
+{
+  "file": "broken.def",
+  "ok": false,
+  "skipped": 2,
+  "errors": [
+    {
+      "code": "undefined-identifier",
+      "stage": "names",
+      "message": "undefined identifier 'nmae'",
+      "file": "broken.def",
+      "line": 3,
+      "column": 17,
+      "length": 4,
+      "hint": "did you mean 'name'?"
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `ok` | `true` when there are no errors (same as exit code `0`) |
+| `errors` | Every problem found, in line order; empty when `ok` |
+| `skipped` | Statements not verified because they read a live response, or a value an earlier error left unknown |
+| `code` | Stable identifier: match on it, not on the message, which may be reworded |
+| `stage` | Which pass found it: `input`, `syntax`, `names` or `dry-run` |
+| `message` | The error, without its location or hint |
+| `file` | The file the error is in: the checked file or an imported module |
+| `line` | 1-based line number, or `null` when the error is not tied to a place in the file |
+| `column` | 1-based column where the problem starts, counted in characters (a tab is one), or `null` |
+| `length` | How many characters the problem spans on that line (at least 1), or `null` |
+| `hint` | The likely fix, or `null` |
+
+Error codes:
+
+| Code | Raised for |
+|---|---|
+| `unreadable-file` | The file to check could not be read |
+| `invalid-param` | A `--param` not in `KEY=VALUE` form |
+| `unexpected-character` | A character DefLang does not use, such as `{` or `&` |
+| `unterminated-string` | A string literal with no closing quote |
+| `invalid-interpolation` | A malformed `{{...}}` placeholder |
+| `syntax-error` | Any other statement that does not parse |
+| `undefined-identifier` | A name that is not defined in scope |
+| `undefined-variable` | An assignment to a variable that was never declared |
+| `undefined-function` | A call to a function that is not defined |
+| `undefined-import` | Use of an import name that was never declared |
+| `undefined-method` | A method that does not exist on the value's type |
+| `type-error` | Wrong argument types or counts, or a value of the wrong type |
+| `const-assignment` | An assignment to a `const` variable |
+| `missing-param` | A required `from_cmd_param` that was not passed |
+| `assertion-failed` | An `assert(...)` that failed |
+| `expectation-failed` | A `response.expect(...)` that failed |
+| `request-error` | A request that could not be built or sent |
+| `runtime-error` | Any other error found by the dry-run |
+
+New codes may be added; existing codes keep their meaning. `def run` keeps its one-line error format and still stops at the first error, since its statements have real side effects.
 
 ## server
 
@@ -105,7 +218,7 @@ Starts the DefLang language server, speaking the Language Server Protocol over s
 def lsp
 ```
 
-It provides live diagnostics only (no hover, completion, or go-to-definition yet): as a `.def` document is opened or edited, the server re-runs the same dry-run check as `def check` against the in-memory buffer and publishes the result as-is. Two things to know if a script behaves differently in the editor than from the CLI:
+It provides live diagnostics only (no hover, completion, or go-to-definition yet): as a `.def` document is opened or edited, the server re-runs the same dry-run check as `def check` against the in-memory buffer and publishes every error it reports, underlining the exact text each one is about, with its code and hint. An error inside an imported module is shown on the first line, with the module's file and position in the message. Two things to know if a script behaves differently in the editor than from the CLI:
 
 - There's no equivalent of `--param KEY=VALUE` — checks always run with no parameters, so a script relying on `from_cmd_param` may show a diagnostic in the editor that `def check --param ...` wouldn't.
 - A check that runs for more than a few seconds (e.g. a runaway loop) is abandoned and reported as a warning rather than left to hang the editor; it's superseded automatically by the next edit or completed check.

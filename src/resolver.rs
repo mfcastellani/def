@@ -15,7 +15,7 @@ use std::collections::HashSet;
 use crate::ast::{
     AssignmentTarget, Expression, InterpolatedPart, Program, Statement, Stmt, Type,
 };
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 
 /// Functions implemented by the interpreter itself.
 const BUILTIN_FUNCTIONS: &[&str] = &[
@@ -29,7 +29,17 @@ const EXPECT_FIELDS: &[&str] = &["status", "ok", "duration", "size", "body", "co
 /// `.type(JSON)`.
 const NAME_ARGUMENT_METHODS: &[&str] = &["type"];
 
+/// Reports the first unresolved name, if any.
 pub fn resolve_program(program: &Program) -> DefResult<()> {
+    match resolve_program_all(program).into_iter().next() {
+        Some(error) => Err(error),
+        None => Ok(()),
+    }
+}
+
+/// Every unresolved name in the program: at most one per statement, so a
+/// typo is not reported once for each place the statement mentions it.
+pub fn resolve_program_all(program: &Program) -> Vec<DefError> {
     let mut resolver = Resolver::default();
 
     // Top-level names (variables, imports, env loads) and all function names
@@ -39,14 +49,16 @@ pub fn resolve_program(program: &Program) -> DefResult<()> {
     collect_functions(&program.statements, &mut resolver.functions);
     resolver.scopes.push(globals);
 
-    resolver.resolve_body(&program.statements, false)
+    // resolve_body records errors per statement and never fails itself.
+    let _ = resolver.resolve_body(&program.statements, false);
+    resolver.errors
 }
 
 #[derive(Default)]
 struct Resolver {
     scopes: Vec<HashSet<String>>,
     functions: HashSet<String>,
-    line: usize,
+    errors: Vec<DefError>,
 }
 
 /// Names a block declares directly (not inside nested blocks).
@@ -88,8 +100,11 @@ fn collect_functions(statements: &[Stmt], functions: &mut HashSet<String>) {
 }
 
 impl Resolver {
-    fn error(&self, message: String) -> DefError {
-        DefError::Runtime(format!("{message} at line {}", self.line))
+    /// Adds "did you mean 'name'?" to an error about the variable `name`
+    /// when a name in scope is a likely typo fix.
+    fn suggest_variable(&self, error: DefError, name: &str) -> DefError {
+        let candidates = self.scopes.iter().flatten().map(String::as_str);
+        error.or_hint(suggestion(name, candidates))
     }
 
     fn is_defined(&self, name: &str) -> bool {
@@ -104,14 +119,15 @@ impl Resolver {
             declare_block(statements, &mut names);
             self.scopes.push(names);
         }
-        let result = statements.iter().try_for_each(|stmt| {
-            self.line = stmt.line;
-            self.resolve_statement(&stmt.inner)
-        });
+        for stmt in statements {
+            if let Err(error) = self.resolve_statement(&stmt.inner) {
+                self.errors.push(error.locate(stmt));
+            }
+        }
         if new_scope {
             self.scopes.pop();
         }
-        result
+        Ok(())
     }
 
     fn with_scope(
@@ -139,12 +155,18 @@ impl Resolver {
             Statement::Assignment(assignment) => {
                 match &assignment.target {
                     AssignmentTarget::Identifier(name) if !self.is_defined(name) => {
-                        return Err(self.error(format!(
+                        let error = DefError::runtime(format!(
                             "invalid assignment: undefined variable '{name}'"
-                        )));
+                        ))
+                        .with_code(ErrorCode::UndefinedVariable)
+                        .with_focus(name);
+                        return Err(self.suggest_variable(error, name));
                     }
                     AssignmentTarget::Member { object, .. } if !self.is_defined(object) => {
-                        return Err(self.error(format!("undefined import '{object}'")));
+                        let error = DefError::runtime(format!("undefined import '{object}'"))
+                            .with_code(ErrorCode::UndefinedImport)
+                            .with_focus(object);
+                        return Err(self.suggest_variable(error, object));
                     }
                     _ => {}
                 }
@@ -152,11 +174,8 @@ impl Resolver {
             }
             Statement::ForLoop(for_loop) => {
                 self.resolve_expression(&for_loop.iterable)?;
-                let line = self.line;
                 let names = HashSet::from([for_loop.variable.clone()]);
-                self.with_scope(names, |this| this.resolve_body(&for_loop.body, true))?;
-                self.line = line;
-                Ok(())
+                self.with_scope(names, |this| this.resolve_body(&for_loop.body, true))
             }
             Statement::WhileLoop(while_loop) => {
                 self.resolve_expression(&while_loop.condition)?;
@@ -205,7 +224,7 @@ impl Resolver {
                 if self.is_defined(name) {
                     Ok(())
                 } else {
-                    Err(self.error(crate::interpreter::undefined_identifier_message(name)))
+                    Err(self.suggest_variable(crate::interpreter::undefined_identifier(name), name))
                 }
             }
             Expression::Binary { left, right, .. } => {
@@ -215,7 +234,14 @@ impl Resolver {
             Expression::Unary { expression, .. } => self.resolve_expression(expression),
             Expression::FunctionCall { name, args } => {
                 if !BUILTIN_FUNCTIONS.contains(&name.as_str()) && !self.functions.contains(name) {
-                    return Err(self.error(format!("undefined function '{name}'")));
+                    let candidates = BUILTIN_FUNCTIONS
+                        .iter()
+                        .copied()
+                        .chain(self.functions.iter().map(String::as_str));
+                    return Err(DefError::runtime(format!("undefined function '{name}'"))
+                        .with_code(ErrorCode::UndefinedFunction)
+                        .with_focus(name)
+                        .or_hint(suggestion(name, candidates)));
                 }
                 self.resolve_all(args)
             }
@@ -242,18 +268,19 @@ impl Resolver {
                 self.resolve_expression(value)?;
                 arms.iter().try_for_each(|arm| self.resolve_expression(&arm.expression))
             }
-            Expression::Block(statements) => {
-                let line = self.line;
-                self.resolve_body(statements, true)?;
-                self.line = line;
-                Ok(())
-            }
+            Expression::Block(statements) => self.resolve_body(statements, true),
             Expression::Range { start, end } => {
                 self.resolve_expression(start)?;
                 self.resolve_expression(end)
             }
         }
     }
+}
+
+/// "did you mean '…'?" when one of `candidates` is close to `name`.
+fn suggestion<'a>(name: &str, candidates: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    crate::diagnostic::closest_match(name, candidates)
+        .map(|suggestion| format!("did you mean '{suggestion}'?"))
 }
 
 #[cfg(test)]
@@ -270,7 +297,7 @@ mod tests {
 
     fn error(source: &str) -> String {
         match resolve(source).unwrap_err() {
-            DefError::Runtime(message) => message,
+            DefError::Runtime(message) => message.to_string(),
             other => panic!("expected runtime error, got {other:?}"),
         }
     }
@@ -349,5 +376,45 @@ print(math.add(1, 2))
 "#
         )
         .is_ok());
+    }
+
+    fn errors(source: &str) -> Vec<String> {
+        let tokens = Lexer::new(source).tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        resolve_program_all(&program).iter().map(ToString::to_string).collect()
+    }
+
+    #[test]
+    fn reports_every_unresolved_name_with_suggestions() {
+        assert_eq!(
+            errors(
+                "def name as string(\"x\")\nprint(nmae)\nif true (\n  print(other)\n)\nprnt(name)\nnmae = \"y\"\n"
+            ),
+            vec![
+                "runtime error: undefined identifier 'nmae' at line 2 — did you mean 'name'?",
+                "runtime error: undefined identifier 'other' at line 4",
+                "runtime error: undefined function 'prnt' at line 6 — did you mean 'print'?",
+                "runtime error: invalid assignment: undefined variable 'nmae' at line 7 — did you mean 'name'?",
+            ]
+        );
+    }
+
+    #[test]
+    fn keeps_existing_hints_instead_of_suggesting() {
+        assert_eq!(
+            errors("def nul as integer(1)\nprint(nil)\n"),
+            vec!["runtime error: undefined identifier 'nil' at line 2 — DefLang uses null"]
+        );
+    }
+
+    #[test]
+    fn errors_point_at_the_unresolved_name() {
+        let tokens = Lexer::new("def name as string(\"x\")\nprint(\"hi {{nmae}}\")").tokenize().unwrap();
+        let program = Parser::new(tokens).parse_program().unwrap();
+        let errors = resolve_program_all(&program);
+        let report = errors[0].report().unwrap();
+        assert_eq!(report.code, crate::error::ErrorCode::UndefinedIdentifier);
+        assert_eq!(report.span, Some(crate::error::Span::new(2, 13, 4)));
+        assert_eq!(report.hint.as_deref(), Some("did you mean 'name'?"));
     }
 }

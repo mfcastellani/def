@@ -1,4 +1,4 @@
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode, Span};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Token {
@@ -68,9 +68,21 @@ pub enum Token {
 #[derive(Debug, Clone, PartialEq)]
 pub enum TemplatePart {
     Literal(String),
-    /// Source text between `{{` and `}}`, trimmed.
-    Code(String),
+    /// Source text between `{{` and `}}`, trimmed, with the source position
+    /// of each of its characters, so the parser can lex it on its own and
+    /// still report errors at the right place in the file.
+    Code(String, Vec<Pos>),
 }
+
+/// A character's position in the source: 1-based line and column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pos {
+    pub line: usize,
+    pub column: usize,
+}
+
+/// A source token with its position.
+pub type Spanned = (Token, Span);
 
 /// Stand-in for an escaped `\{` while a string is being read, so it is never
 /// taken as the start of a `{{` placeholder. Restored to `{` afterwards.
@@ -143,176 +155,277 @@ impl std::fmt::Display for Token {
     }
 }
 
+/// Error for a character DefLang does not use. Characters other languages
+/// use for the same job get a hint naming DefLang's spelling.
+fn unexpected_character(ch: char, span: Span) -> DefError {
+    let hint = match ch {
+        '{' | '}' => Some("blocks use parentheses: if x > 1 ( ... ) else ( ... )"),
+        '&' => Some("use 'and' for logical AND"),
+        '|' => Some("use 'or' for logical OR"),
+        '!' => Some("use 'not' for negation, or '!=' for inequality"),
+        ';' => Some("statements end at the end of the line; no ';' needed"),
+        _ => None,
+    };
+    let error = DefError::lex(format!("unexpected character '{ch}'"))
+        .with_code(ErrorCode::UnexpectedCharacter)
+        .at(span);
+    match hint {
+        Some(hint) => error.with_hint(hint),
+        None => error,
+    }
+}
+
 pub struct Lexer {
     input: Vec<char>,
+    /// The source position of each input character, when the input is a
+    /// piece cut out of a file (a `{{...}}` placeholder). Otherwise positions
+    /// are counted from line 1, column 1.
+    origins: Option<Vec<Pos>>,
     position: usize,
     line: usize,
+    column: usize,
 }
 
 impl Lexer {
     pub fn new(input: &str) -> Self {
         Self {
             input: input.chars().collect(),
+            origins: None,
             position: 0,
             line: 1,
+            column: 1,
         }
     }
 
-    pub fn tokenize(&mut self) -> DefResult<Vec<(Token, usize)>> {
+    /// A lexer for `input` cut out of a larger file, where `origins` holds
+    /// the position of each character of `input` in that file. Ignored when
+    /// the two don't line up, which leaves positions relative to `input`.
+    pub fn with_origins(input: &str, origins: Vec<Pos>) -> Self {
+        let mut lexer = Lexer::new(input);
+        if !origins.is_empty() && origins.len() == lexer.input.len() {
+            lexer.origins = Some(origins);
+        }
+        lexer
+    }
+
+    /// Position of the next character (or just past the end).
+    fn here(&self) -> Pos {
+        match &self.origins {
+            Some(origins) => origins.get(self.position).copied().unwrap_or_else(|| {
+                let last = origins.last().copied().unwrap_or(Pos { line: 1, column: 1 });
+                Pos { line: last.line, column: last.column + 1 }
+            }),
+            None => Pos { line: self.line, column: self.column },
+        }
+    }
+
+    /// The span from `start` (taken at input index `start_index`) to the
+    /// current position. A token that runs onto later lines (a multiline
+    /// string) spans the rest of its first line.
+    fn span_from(&self, start: Pos, start_index: usize) -> Span {
+        let end = self.here();
+        let length = if end.line == start.line {
+            end.column.saturating_sub(start.column)
+        } else {
+            self.input[start_index..].iter().take_while(|ch| **ch != '\n').count()
+        };
+        Span::new(start.line, start.column, length)
+    }
+
+    pub fn tokenize(&mut self) -> DefResult<Vec<Spanned>> {
+        self.tokenize_all()
+            .map_err(|mut errors| errors.swap_remove(0))
+    }
+
+    /// Like `tokenize`, but keeps going past characters it does not recognise,
+    /// so `def check` can report all of them at once. Errors it cannot recover
+    /// from (an unterminated string swallows the rest of the file) stop it.
+    /// On failure the error list is never empty.
+    pub fn tokenize_all(&mut self) -> Result<Vec<Spanned>, Vec<DefError>> {
+        let mut errors = Vec::new();
+        match self.tokenize_into(&mut errors) {
+            Ok(tokens) if errors.is_empty() => Ok(tokens),
+            Ok(_) => Err(errors),
+            Err(error) => {
+                errors.push(error);
+                Err(errors)
+            }
+        }
+    }
+
+    fn tokenize_into(&mut self, errors: &mut Vec<DefError>) -> DefResult<Vec<Spanned>> {
         let mut tokens = Vec::new();
 
         while let Some(ch) = self.peek() {
-            let line = self.line;
+            let start = self.here();
+            let start_index = self.position;
             match ch {
                 ' ' | '\t' | '\r' => {
                     self.advance();
                 }
                 '\n' => {
                     self.advance();
-                    self.line += 1;
-                    tokens.push((Token::Newline, line));
+                    tokens.push((Token::Newline, self.span_from(start, start_index)));
                 }
                 '+' => {
                     if self.peek_next() == Some('=') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::PlusEqual, line));
+                        tokens.push((Token::PlusEqual, self.span_from(start, start_index)));
                     } else {
                         self.advance();
-                        tokens.push((Token::Plus, line));
+                        tokens.push((Token::Plus, self.span_from(start, start_index)));
                     }
                 }
                 '-' => {
                     if self.peek_next() == Some('=') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::MinusEqual, line));
+                        tokens.push((Token::MinusEqual, self.span_from(start, start_index)));
                     } else {
                         self.advance();
-                        tokens.push((Token::Minus, line));
+                        tokens.push((Token::Minus, self.span_from(start, start_index)));
                     }
                 }
                 '*' => {
                     self.advance();
-                    tokens.push((Token::Star, line));
+                    tokens.push((Token::Star, self.span_from(start, start_index)));
                 }
                 '%' => {
                     self.advance();
-                    tokens.push((Token::Percent, line));
+                    tokens.push((Token::Percent, self.span_from(start, start_index)));
                 }
                 '/' => {
                     if self.peek_next() == Some('/') {
                         self.skip_comment();
                     } else {
                         self.advance();
-                        tokens.push((Token::Slash, line));
+                        tokens.push((Token::Slash, self.span_from(start, start_index)));
                     }
                 }
                 '=' => {
                     if self.peek_next() == Some('>') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::FatArrow, line));
+                        tokens.push((Token::FatArrow, self.span_from(start, start_index)));
                     } else if self.peek_next() == Some('=') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::EqualEqual, line));
+                        tokens.push((Token::EqualEqual, self.span_from(start, start_index)));
                     } else {
                         self.advance();
-                        tokens.push((Token::Equal, line));
+                        tokens.push((Token::Equal, self.span_from(start, start_index)));
                     }
                 }
                 '!' => {
                     if self.peek_next() == Some('=') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::BangEqual, line));
+                        tokens.push((Token::BangEqual, self.span_from(start, start_index)));
                     } else {
-                        return Err(DefError::Lex(format!(
-                            "unexpected character '!' at line {line}"
-                        )));
+                        self.advance();
+                        errors.push(unexpected_character('!', self.span_from(start, start_index)));
                     }
                 }
                 '>' => {
                     if self.peek_next() == Some('=') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::GreaterEqual, line));
+                        tokens.push((Token::GreaterEqual, self.span_from(start, start_index)));
                     } else {
                         self.advance();
-                        tokens.push((Token::Greater, line));
+                        tokens.push((Token::Greater, self.span_from(start, start_index)));
                     }
                 }
                 '<' => {
                     if self.peek_next() == Some('=') {
                         self.advance();
                         self.advance();
-                        tokens.push((Token::LessEqual, line));
+                        tokens.push((Token::LessEqual, self.span_from(start, start_index)));
                     } else {
                         self.advance();
-                        tokens.push((Token::Less, line));
+                        tokens.push((Token::Less, self.span_from(start, start_index)));
                     }
                 }
                 '(' => {
                     self.advance();
-                    tokens.push((Token::LeftParen, line));
+                    tokens.push((Token::LeftParen, self.span_from(start, start_index)));
                 }
                 '[' => {
                     self.advance();
-                    tokens.push((Token::LeftBracket, line));
+                    tokens.push((Token::LeftBracket, self.span_from(start, start_index)));
                 }
                 ']' => {
                     self.advance();
-                    tokens.push((Token::RightBracket, line));
+                    tokens.push((Token::RightBracket, self.span_from(start, start_index)));
                 }
                 ')' => {
                     self.advance();
-                    tokens.push((Token::RightParen, line));
+                    tokens.push((Token::RightParen, self.span_from(start, start_index)));
                 }
                 ',' => {
                     self.advance();
-                    tokens.push((Token::Comma, line));
+                    tokens.push((Token::Comma, self.span_from(start, start_index)));
                 }
                 '.' => {
                     self.advance();
                     if self.peek() == Some('.') {
                         self.advance();
-                        tokens.push((Token::DotDot, line));
+                        tokens.push((Token::DotDot, self.span_from(start, start_index)));
                     } else {
-                        tokens.push((Token::Dot, line));
+                        tokens.push((Token::Dot, self.span_from(start, start_index)));
                     }
                 }
                 '"' => {
-                    if self.peek_next() == Some('"') && self.peek_offset(2) == Some('"') {
+                    let token = if self.peek_next() == Some('"') && self.peek_offset(2) == Some('"') {
                         self.advance(); self.advance(); self.advance();
-                        tokens.push((self.read_multiline_string(line)?, line));
+                        self.read_multiline_string(start)?
                     } else {
-                        tokens.push((self.read_string(line)?, line));
-                    }
+                        self.read_string(start)?
+                    };
+                    tokens.push((token, self.span_from(start, start_index)));
                 }
-                ch if ch.is_ascii_digit() => tokens.push((self.read_numeric_literal()?, line)),
-                ch if is_identifier_start(ch) => tokens.push((self.read_identifier(), line)),
+                ch if ch.is_ascii_digit() => {
+                    let token = self.read_numeric_literal(start)?;
+                    tokens.push((token, self.span_from(start, start_index)));
+                }
+                ch if is_identifier_start(ch) => {
+                    let token = self.read_identifier();
+                    tokens.push((token, self.span_from(start, start_index)));
+                }
                 other => {
-                    return Err(DefError::Lex(format!(
-                        "unexpected character '{other}' at line {line}"
-                    )));
+                    self.advance();
+                    // `&&` and `||` are one mistake, not two.
+                    if matches!(other, '&' | '|') && self.peek() == Some(other) {
+                        self.advance();
+                    }
+                    errors.push(unexpected_character(other, self.span_from(start, start_index)));
                 }
             }
         }
 
-        tokens.push((Token::Eof, self.line));
+        // "found end of file" points just past the last line's text, not at
+        // an empty line after the final newline.
+        let eof = match tokens.iter().rev().find(|(t, _)| *t != Token::Newline) {
+            Some((_, last)) => Span::new(last.line, last.column + last.length, 1),
+            None => Span::new(1, 1, 1),
+        };
+        tokens.push((Token::Eof, eof));
         Ok(tokens)
     }
 
-    fn read_multiline_string(&mut self, start_line: usize) -> DefResult<Token> {
-        let mut value = String::new();
+    fn read_multiline_string(&mut self, start: Pos) -> DefResult<Token> {
+        let mut value = Vec::new();
+        let mut positions = Vec::new();
 
         loop {
+            let pos = self.here();
             match self.peek() {
                 None => {
-                    return Err(DefError::Lex(format!(
-                        "unterminated multiline string literal starting at line {start_line}"
-                    )));
+                    return Err(DefError::lex("unterminated multiline string literal")
+                        .with_code(ErrorCode::UnterminatedString)
+                        .with_hint("close it with \"\"\"")
+                        .at(Span::new(start.line, start.column, 3)));
                 }
                 Some('"') if self.peek_next() == Some('"') && self.peek_offset(2) == Some('"') => {
                     self.advance();
@@ -323,62 +436,79 @@ impl Lexer {
                 Some('\r') => {
                     self.advance();
                 }
-                Some('\n') => {
-                    self.line += 1;
-                    value.push('\n');
+                Some(ch @ '\n') => {
+                    value.push(ch);
+                    positions.push(pos);
                     self.advance();
                 }
                 Some('\\') if self.peek_next() == Some('{') => {
                     value.push(ESCAPED_BRACE);
+                    positions.push(pos);
                     self.advance();
                     self.advance();
                 }
                 Some(ch) => {
                     value.push(ch);
+                    positions.push(pos);
                     self.advance();
                 }
             }
         }
 
-        string_token(process_multiline_string(value), start_line)
+        // Placeholders are found before dedenting, which only removes
+        // whitespace at line starts, so they come out the same afterwards.
+        let placeholders = find_placeholders(&value, &positions)?;
+        let raw: String = value.into_iter().collect();
+        string_token(&process_multiline_string(raw), placeholders)
     }
 
-    fn read_string(&mut self, start_line: usize) -> DefResult<Token> {
+    fn read_string(&mut self, start: Pos) -> DefResult<Token> {
+        let unterminated = || {
+            DefError::lex("unterminated string literal")
+                .with_code(ErrorCode::UnterminatedString)
+                .with_hint("close it with '\"'")
+                .at(Span::new(start.line, start.column, 1))
+        };
         self.advance();
-        let mut value = String::new();
+        let mut value = Vec::new();
+        let mut positions = Vec::new();
 
         while let Some(ch) = self.peek() {
+            let pos = self.here();
             if ch == '"' {
                 self.advance();
-                return string_token(value, start_line);
+                let placeholders = find_placeholders(&value, &positions)?;
+                let value: String = value.into_iter().collect();
+                return string_token(&value, placeholders);
             }
             if ch == '\\' {
                 self.advance();
-                match self.peek() {
-                    Some('n') => { value.push('\n'); self.advance(); }
-                    Some('t') => { value.push('\t'); self.advance(); }
-                    Some('r') => { value.push('\r'); self.advance(); }
-                    Some('\\') => { value.push('\\'); self.advance(); }
-                    Some('"') => { value.push('"'); self.advance(); }
-                    Some('{') => { value.push(ESCAPED_BRACE); self.advance(); }
-                    Some(ch) => { value.push('\\'); value.push(ch); self.advance(); }
-                    None => return Err(DefError::Lex(format!(
-                        "unterminated string literal at line {start_line}"
-                    ))),
-                }
+                let escaped = match self.peek() {
+                    Some('n') => vec!['\n'],
+                    Some('t') => vec!['\t'],
+                    Some('r') => vec!['\r'],
+                    Some('\\') => vec!['\\'],
+                    Some('"') => vec!['"'],
+                    Some('{') => vec![ESCAPED_BRACE],
+                    Some(ch) => vec!['\\', ch],
+                    None => return Err(unterminated()),
+                };
+                // Escaped characters all point at their backslash.
+                positions.extend(std::iter::repeat_n(pos, escaped.len()));
+                value.extend(escaped);
+                self.advance();
                 continue;
             }
             value.push(ch);
+            positions.push(pos);
             self.advance();
         }
 
-        Err(DefError::Lex(format!(
-            "unterminated string literal at line {start_line}"
-        )))
+        Err(unterminated())
     }
 
-    fn read_numeric_literal(&mut self) -> DefResult<Token> {
-        let start = self.position;
+    fn read_numeric_literal(&mut self, start: Pos) -> DefResult<Token> {
+        let start_index = self.position;
         let mut seen_dot = false;
 
         while let Some(ch) = self.peek() {
@@ -392,16 +522,16 @@ impl Lexer {
             }
         }
 
-        let text: String = self.input[start..self.position].iter().collect();
+        let text: String = self.input[start_index..self.position].iter().collect();
+        let invalid = |kind: &str| {
+            DefError::lex(format!("invalid {kind} literal '{text}'"))
+                .at(self.span_from(start, start_index))
+        };
         if seen_dot {
-            let value = text
-                .parse::<f64>()
-                .map_err(|_| DefError::Lex(format!("invalid float literal '{text}'")))?;
+            let value = text.parse::<f64>().map_err(|_| invalid("float"))?;
             Ok(Token::Float(value))
         } else {
-            let value = text
-                .parse::<i64>()
-                .map_err(|_| DefError::Lex(format!("invalid integer literal '{text}'")))?;
+            let value = text.parse::<i64>().map_err(|_| invalid("integer"))?;
             Ok(Token::Integer(value))
         }
     }
@@ -465,6 +595,12 @@ impl Lexer {
     }
 
     fn advance(&mut self) {
+        if self.peek() == Some('\n') {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
+        }
         self.position += 1;
     }
 
@@ -478,37 +614,84 @@ impl Lexer {
     }
 }
 
+/// A `{{...}}` placeholder of a string literal, found in the literal as read
+/// (escapes processed, before any dedent).
+struct Placeholder {
+    /// Source positions of the trimmed code between the braces.
+    code: Vec<Pos>,
+}
+
+/// Finds the `{{...}}` placeholders in a string literal's characters, whose
+/// source positions are `positions`, and reports malformed ones where they
+/// are. Scans exactly like `string_token`, so the n-th placeholder found here
+/// is the n-th code part there.
+fn find_placeholders(value: &[char], positions: &[Pos]) -> DefResult<Vec<Placeholder>> {
+    let opens_at = |i: usize| value.get(i) == Some(&'{') && value.get(i + 1) == Some(&'{');
+    let closes_at = |i: usize| value.get(i) == Some(&'}') && value.get(i + 1) == Some(&'}');
+    let span_at = |i: usize, length: usize| {
+        let pos = positions[i];
+        Span::new(pos.line, pos.column, length)
+    };
+
+    let mut placeholders = Vec::new();
+    let mut i = 0;
+    while i < value.len() {
+        if !opens_at(i) {
+            i += 1;
+            continue;
+        }
+        let open = i;
+        let Some(close) = (open + 2..value.len()).find(|&j| closes_at(j)) else {
+            return Err(DefError::lex("unclosed '{{' in string literal")
+                .with_code(ErrorCode::InvalidInterpolation)
+                .with_hint("close it with '}}', or write \\{{ for a literal '{{'")
+                .at(span_at(open, 2)));
+        };
+        let mut start = open + 2;
+        let mut end = close;
+        while start < end && value[start].is_whitespace() {
+            start += 1;
+        }
+        while end > start && value[end - 1].is_whitespace() {
+            end -= 1;
+        }
+        if start == end {
+            return Err(DefError::lex("empty '{{}}' placeholder in string literal")
+                .with_code(ErrorCode::InvalidInterpolation)
+                .with_hint("put an expression inside, as in {{name}}")
+                .at(span_at(open, close + 2 - open)));
+        }
+        placeholders.push(Placeholder { code: positions[start..end].to_vec() });
+        i = close + 2;
+    }
+    Ok(placeholders)
+}
+
 /// Builds the token for a string literal whose escapes are already processed:
 /// a plain `Token::String`, or a `Token::Template` when it has `{{...}}`
 /// placeholders. `\{` (marked with `ESCAPED_BRACE`) is a literal `{`.
-fn string_token(value: String, line: usize) -> DefResult<Token> {
+/// `placeholders` come from `find_placeholders`, which already rejected
+/// malformed ones.
+fn string_token(value: &str, placeholders: Vec<Placeholder>) -> DefResult<Token> {
     let restore = |text: &str| text.replace(ESCAPED_BRACE, "{");
 
     if !value.contains("{{") {
-        return Ok(Token::String(restore(&value)));
+        return Ok(Token::String(restore(value)));
     }
 
+    let mut placeholders = placeholders.into_iter();
     let mut parts = Vec::new();
-    let mut remaining = value.as_str();
+    let mut remaining = value;
     while let Some(open) = remaining.find("{{") {
         if open > 0 {
             parts.push(TemplatePart::Literal(restore(&remaining[..open])));
         }
         let after_open = &remaining[open + 2..];
-        let Some(close) = after_open.find("}}") else {
-            return Err(DefError::Lex(format!(
-                "unclosed '{{{{' in string literal at line {line} — \
-                 close it with '}}}}', or write \\{{{{ for a literal '{{{{'"
-            )));
-        };
+        let close = after_open.find("}}").unwrap_or(after_open.len());
         let code = after_open[..close].trim();
-        if code.is_empty() {
-            return Err(DefError::Lex(format!(
-                "empty '{{{{}}}}' placeholder in string literal at line {line}"
-            )));
-        }
-        parts.push(TemplatePart::Code(restore(code)));
-        remaining = &after_open[close + 2..];
+        let origins = placeholders.next().map(|p| p.code).unwrap_or_default();
+        parts.push(TemplatePart::Code(restore(code), origins));
+        remaining = after_open.get(close + 2..).unwrap_or("");
     }
     if !remaining.is_empty() {
         parts.push(TemplatePart::Literal(restore(remaining)));
@@ -793,5 +976,71 @@ mod tests {
         assert!(result.is_err());
         let msg = result.unwrap_err().to_string();
         assert!(msg.contains("unterminated multiline string"));
+    }
+
+    #[test]
+    fn tokenize_all_reports_every_unexpected_character_with_hints() {
+        let errors = Lexer::new("if a > 1 {\n  b = a && c\n}\n").tokenize_all().unwrap_err();
+        let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+        assert_eq!(
+            messages,
+            vec![
+                "lexer error: unexpected character '{' at line 1 — blocks use parentheses: if x > 1 ( ... ) else ( ... )",
+                "lexer error: unexpected character '&' at line 2 — use 'and' for logical AND",
+                "lexer error: unexpected character '}' at line 3 — blocks use parentheses: if x > 1 ( ... ) else ( ... )",
+            ]
+        );
+    }
+
+    #[test]
+    fn tokenize_still_stops_at_the_first_error() {
+        let error = Lexer::new("a ; b ;").tokenize().unwrap_err();
+        assert!(error.to_string().starts_with("lexer error: unexpected character ';' at line 1"));
+    }
+
+    fn spans(input: &str) -> Vec<(Token, Span)> {
+        Lexer::new(input).tokenize().unwrap()
+    }
+
+    #[test]
+    fn tokens_carry_line_column_and_length() {
+        let tokens = spans("def name as string(\"x\")\n  print(name)");
+        let at = |i: usize| tokens[i].1;
+        assert_eq!(tokens[1].0, Token::Identifier("name".into()));
+        assert_eq!(at(1), Span::new(1, 5, 4));
+        assert_eq!(at(5), Span::new(1, 20, 3), "a string token spans its quotes");
+        assert_eq!(tokens[8].0, Token::Identifier("print".into()));
+        assert_eq!(at(8), Span::new(2, 3, 5), "columns restart after a newline");
+    }
+
+    #[test]
+    fn lines_count_newlines_inside_strings() {
+        let tokens = spans("def s as string(\"a\nb\")\nx");
+        let x = tokens.iter().find(|(t, _)| *t == Token::Identifier("x".into())).unwrap();
+        assert_eq!(x.1, Span::new(3, 1, 1));
+    }
+
+    #[test]
+    fn end_of_file_points_past_the_last_line() {
+        let tokens = spans("print(a\n\n");
+        assert_eq!(tokens.last().unwrap(), &(Token::Eof, Span::new(1, 8, 1)));
+    }
+
+    #[test]
+    fn placeholders_know_where_their_code_is() {
+        let tokens = spans("print(\"\\\"q\\\" {{ ab }}\")");
+        let Token::Template(parts) = &tokens[2].0 else { panic!("{tokens:?}") };
+        let TemplatePart::Code(code, origins) = &parts[1] else { panic!("{parts:?}") };
+        assert_eq!(code, "ab");
+        assert_eq!(origins, &vec![Pos { line: 1, column: 17 }, Pos { line: 1, column: 18 }]);
+    }
+
+    #[test]
+    fn errors_point_at_the_offending_text() {
+        let error = Lexer::new("def s as string(\"a {{ b\")").tokenize().unwrap_err();
+        assert_eq!(error.report().unwrap().span, Some(Span::new(1, 20, 2)));
+        let error = Lexer::new("x = 1\nprint(\"open").tokenize().unwrap_err();
+        assert_eq!(error.report().unwrap().code, ErrorCode::UnterminatedString);
+        assert_eq!(error.report().unwrap().span, Some(Span::new(2, 7, 1)));
     }
 }

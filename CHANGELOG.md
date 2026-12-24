@@ -1,5 +1,37 @@
 # Changelog
 
+## Unreleased
+
+### Added — errors that point at the exact place, with a code and a fix
+
+- **Every error shows where it is.** `def check`, `def run` and `def server` print each error with its position as `file:line:column`, the source line, and `^` under the exact text it is about: the unknown name, the method, the unexpected character. Colors are used on a terminal (`NO_COLOR` turns them off).
+
+  ```
+  error[undefined-identifier]: undefined identifier 'nmae'
+   --> broken.def:3:17
+    |
+  3 | print("Hello, {{nmae}}")
+    |                 ^^^^
+    = hint: did you mean 'name'?
+  ```
+
+- **Precise everywhere.** Positions are exact inside `{{...}}` placeholders (escaped quotes and multiline strings included). An error inside a block, loop or function points at the statement inside it that failed, not at the `if`/`for`/call around it. An error inside an imported module names that module's file and line.
+- **Every error at once.** `def check` no longer stops at the first problem: it reports every syntax error (skipping to the next statement after each), every undefined name, and the errors of every top-level statement in the dry-run. A statement that fails leaves what it defines *unknown*, so statements that depend on it are skipped instead of reported as failures of their own.
+- **`def check --format json`** prints one JSON object (`ok`, `errors`, `skipped`), each error with a stable `code` (`undefined-identifier`, `assertion-failed`, `syntax-error`, …), `stage`, `message`, `file`, `line`, `column`, `length` and `hint`. Meant for editors, CI and AI agents. See [CLI Reference](docs/cli.md#json-output).
+- **Hints.** A typo in a variable or function name suggests the closest defined name (`did you mean 'name'?`). Characters from other languages explain DefLang's spelling: `{ }` blocks use parentheses, `&&`/`||`/`!` are `and`/`or`/`not`, no `;` needed.
+- **Language server**: shows every error of the document instead of only the first, underlining the exact text, with its code and hint.
+
+### Changed
+
+- Error output of `def check`, `def run` and `def server` uses the format above instead of one line per error. `def run` still stops at the first error.
+- In one-line error messages (as used by the language server for imported files, and in logs), the position always comes at the end, before the hint: `expected type, found '(' at line 2` (it was `expected type at line 2, found '('`).
+- `!` on its own, `&`, `|`, `{`, `}` and `;` are reported with a hint (they were plain "unexpected character" errors).
+
+### Fixed
+
+- Line numbers after a string literal that spans lines (`"a\nb"` written with a real line break) were one too low.
+- Errors inside `if`/`else` blocks and loops reported the line of the `if`/`for`, not of the failing statement.
+
 ## 0.11.0
 
 ### Breaking — snapshot names

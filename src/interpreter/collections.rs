@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use crate::value::Value;
 
 use super::ScopeStack;
@@ -14,7 +14,7 @@ pub(super) fn call_array_method(
     match name {
         "len" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "array.len expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -24,7 +24,7 @@ pub(super) fn call_array_method(
         }
         "is_empty" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "array.is_empty expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -34,7 +34,7 @@ pub(super) fn call_array_method(
         }
         "get" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "array.get expects 1 argument, got {}",
                     args.len()
                 )));
@@ -48,12 +48,12 @@ pub(super) fn call_array_method(
                 [Value::String(separator)] => separator.clone(),
                 [] => String::new(),
                 [_] => {
-                    return Err(DefError::Runtime(
+                    return Err(DefError::type_error(
                         "array.join expects a string separator".to_string(),
                     ))
                 }
                 _ => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "array.join expects 0 or 1 arguments, got {}",
                         args.len()
                     )))
@@ -69,7 +69,7 @@ pub(super) fn call_array_method(
         }
         "push" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "array.push expects 1 argument, got {}",
                     args.len()
                 )));
@@ -78,7 +78,8 @@ pub(super) fn call_array_method(
             items.push(args[0].clone());
             Ok(Value::Array(items))
         }
-        _ => Err(DefError::Runtime(format!("unknown array method '{name}'"))),
+        _ => Err(DefError::runtime(format!("unknown array method '{name}'"))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -110,13 +111,13 @@ pub(super) fn call_array_push_on_global_variable(
 
 fn push_to_array_value(value: &mut Value, args: &[Value]) -> DefResult<Value> {
     let Value::Array(items) = value else {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "array.push is only available on array values".to_string(),
         ));
     };
 
     if args.len() != 1 {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::type_error(format!(
             "array.push expects 1 argument, got {}",
             args.len()
         )));
@@ -135,7 +136,7 @@ pub(super) fn call_tuple_method(
     match name {
         "key" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "tuple.key expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -145,7 +146,7 @@ pub(super) fn call_tuple_method(
         }
         "value" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "tuple.value expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -153,38 +154,39 @@ pub(super) fn call_tuple_method(
 
             Ok(value)
         }
-        _ => Err(DefError::Runtime(format!("unknown tuple method '{name}'"))),
+        _ => Err(DefError::runtime(format!("unknown tuple method '{name}'"))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
 pub(super) fn get_array_index(object: Value, index: Value) -> DefResult<Value> {
     if let Value::String(s) = &object {
         let Value::Integer(index) = index else {
-            return Err(DefError::Runtime("string index must be an integer".to_string()));
+            return Err(DefError::runtime("string index must be an integer".to_string()));
         };
         return super::strings::string_index(s, index);
     }
 
     let Value::Array(items) = object else {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "index access is only available on array and string values".to_string(),
         ));
     };
 
     let Value::Integer(index) = index else {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "array index must be an integer".to_string(),
         ));
     };
 
     if index < 0 {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::runtime(format!(
             "array index must be non-negative, got {index}"
         )));
     }
 
     items.get(index as usize).cloned().ok_or_else(|| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "array index {index} is out of range for length {}",
             items.len()
         ))

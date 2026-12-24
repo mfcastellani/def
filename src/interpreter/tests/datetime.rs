@@ -46,7 +46,7 @@ fn datetime_setters_return_updated_datetime() {
 fn datetime_format_rejects_wrong_argument_count() {
     let error = interpret_error("def now as datetime\nnow.format()", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("datetime.format expects 1 argument"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("datetime.format expects 1 argument"))
     );
 }
 
@@ -54,7 +54,7 @@ fn datetime_format_rejects_wrong_argument_count() {
 fn datetime_format_rejects_non_string_argument() {
     let error = interpret_error("def now as datetime\nnow.format(10)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("datetime.format expects a string"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("datetime.format expects a string"))
     );
 }
 
@@ -62,7 +62,7 @@ fn datetime_format_rejects_non_string_argument() {
 fn datetime_part_rejects_wrong_argument_count() {
     let error = interpret_error("def now as datetime\nnow.day(1, 2)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("datetime.day expects 0 or 1 argument"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("datetime.day expects 0 or 1 argument"))
     );
 }
 
@@ -70,7 +70,7 @@ fn datetime_part_rejects_wrong_argument_count() {
 fn datetime_part_rejects_non_integer_setter_value() {
     let error = interpret_error("def now as datetime\nnow.day(\"1\")", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("datetime.day expects an integer value"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("datetime.day expects an integer value"))
     );
 }
 
@@ -78,6 +78,6 @@ fn datetime_part_rejects_non_integer_setter_value() {
 fn datetime_part_rejects_invalid_setter_value() {
     let error = interpret_error("def now as datetime\nnow.month(13)", ".");
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("invalid datetime.month value 13"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("invalid datetime.month value 13"))
     );
 }

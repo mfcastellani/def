@@ -149,10 +149,11 @@ fn schedule_check(
                 if generation.load(Ordering::SeqCst) != my_generation {
                     return; // a newer edit landed while the check was running
                 }
-                let diags = match result {
-                    Ok(_) => vec![],
-                    Err(e) => vec![diagnostics::from_def_error(&e, &text)],
-                };
+                let diags = result
+                    .diagnostics
+                    .iter()
+                    .map(|d| diagnostics::from_diagnostic(d, &text, &label))
+                    .collect();
                 diagnostics::publish(&sender, uri, Some(version), diags);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {

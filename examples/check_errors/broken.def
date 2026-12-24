@@ -1,0 +1,82 @@
+// ─────────────────────────────────────────────────────────────────────────────
+// broken.def: an INTENTIONALLY INVALID script
+// ─────────────────────────────────────────────────────────────────────────────
+//
+// Why this file exists
+//
+//   It shows what `def check` reports for a script with several mistakes:
+//   every error at once (not just the first), each with a stable code and,
+//   when the likely fix is known, a hint. The mistakes below are the kind a
+//   person or an AI model writing DefLang for the first time tends to make.
+//
+//   It is also a regression test: examples/run_all.sh expects `def check` to
+//   FAIL on every file in this folder, with exactly the output saved in the
+//   matching .expected file (broken.expected). Don't "fix" these errors. If a
+//   change to def alters the report on purpose, regenerate the .expected file
+//   (see below).
+//
+// How to run
+//
+//   def check examples/check_errors/broken.def                 # human-readable
+//   def check examples/check_errors/broken.def --format json   # for tools and AI agents
+//
+//   From a clone without installing:
+//   cargo run -- check examples/check_errors/broken.def
+//
+//   Both exit with code 1. `def run` on this file would stop at the first
+//   error instead, because a real run has side effects and cannot go on.
+//
+//   To regenerate the expected output after an intended change:
+//   def check examples/check_errors/broken.def 2> examples/check_errors/broken.expected
+//
+// Syntax errors (an unclosed parenthesis, `{ }` blocks, `&&`) are not in this
+// file on purpose: they stop the later passes, since an incomplete program
+// can't be checked for names or run, so they would hide everything below.
+
+def name as string("Marcelo")
+
+// 1. A typo in a variable name. The hint suggests the closest defined name.
+//    → error[undefined-identifier] ... hint: did you mean 'name'?
+print("Hello, {{nmae}}")
+
+// 2. A function DefLang doesn't have (there is no `sum`).
+//    → error[undefined-function]
+def total as integer(sum(1, 2))
+
+// 3. A method that doesn't exist on the value's type: `upper` is a string
+//    method, not an integer one.
+//    → error[undefined-method]
+def age as integer(30)
+age.upper()
+
+// 4. No cascade: after the failed statement above, `age` is unknown to the
+//    check, so this assertion is skipped instead of being reported as a
+//    second, misleading error. It counts in "skipped" in the JSON output.
+assert(age > 18)
+
+// 5. Failing checks on a mocked response. `def check` never touches the
+//    network, but a mock answers the request for real, so assertions on its
+//    response are verified offline.
+def user_mock as mock(GET, "https://api.example.com/users/1")
+  .header("Content-Type", "application/json")
+  .reply(404, """{"error": "not found"}""")
+
+def res as response(
+  request(GET)
+    .path("https://api.example.com/users/1")
+    .with_mocks(user_mock)
+    .do()
+)
+
+//    → error[expectation-failed]
+res.expect(status == 200)
+
+//    → error[assertion-failed], with the message and its {{...}} value
+assert(res.json("$.error") == null, "expected no error, got {{res.json(\"$.error\")}}")
+
+// 6. A mistake in a branch that never runs. The dry-run doesn't execute it,
+//    but name resolution covers every branch, loop and function.
+//    → error[undefined-identifier]
+if false (
+  print(undefined_thing)
+)

@@ -167,7 +167,7 @@ fn request_query_string_rejects_wrong_argument_count() {
         ".",
     );
     assert!(
-        matches!(&error, DefError::Runtime(message) if message.contains("request.query_string expects tuple(\"name\", value) or (\"name\", value)")),
+        matches!(&error, DefError::Runtime(message) if message.message.contains("request.query_string expects tuple(\"name\", value) or (\"name\", value)")),
         "{error:?}"
     );
 }
@@ -195,7 +195,7 @@ fn request_query_string_from_rejects_missing_file() {
         &dir,
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("query_string_from") && message.contains("missing.qdef"))
+        matches!(error, DefError::Runtime(message) if message.message.contains("query_string_from") && message.message.contains("missing.qdef"))
     );
 }
 
@@ -208,7 +208,7 @@ fn request_query_string_from_rejects_invalid_line_without_colon() {
         &dir,
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("line 2") && message.contains("expected 'Name: value'"))
+        matches!(error, DefError::Runtime(message) if message.to_string().contains("line 2") && message.to_string().contains("expected 'Name: value'"))
     );
 }
 
@@ -221,6 +221,6 @@ fn request_query_string_from_rejects_empty_name() {
         &dir,
     );
     assert!(
-        matches!(error, DefError::Runtime(message) if message.contains("line 1") && message.contains("query string name cannot be empty"))
+        matches!(error, DefError::Runtime(message) if message.to_string().contains("line 1") && message.to_string().contains("query string name cannot be empty"))
     );
 }

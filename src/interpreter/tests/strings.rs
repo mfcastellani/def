@@ -8,7 +8,7 @@ fn ok(script: &str) {
 
 fn runtime_error(script: &str) -> String {
     match interpret_error(script, ".") {
-        DefError::Runtime(message) => message,
+        DefError::Runtime(message) => message.message,
         other => panic!("expected runtime error, got {other:?}"),
     }
 }

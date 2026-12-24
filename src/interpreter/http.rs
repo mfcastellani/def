@@ -8,7 +8,7 @@ use std::{
 use regex::Regex;
 use scraper::{Html, Selector};
 
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use crate::value::{BackoffStrategy, RequestValue, ResponseValue, Value};
 
 use super::mock_match::{next_mock_step, select_mock, MockCalls, MockRequest};
@@ -60,14 +60,14 @@ pub(super) fn apply_request_method(
     match name {
         "path" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.path expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.path expects a string URL".to_string(),
                 ));
             };
@@ -82,14 +82,14 @@ pub(super) fn apply_request_method(
         }
         "headers_from" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.headers_from expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.headers_from expects a string path".to_string(),
                 ));
             };
@@ -108,14 +108,14 @@ pub(super) fn apply_request_method(
         }
         "query_string_from" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.query_string_from expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.query_string_from expects a string path".to_string(),
                 ));
             };
@@ -129,14 +129,14 @@ pub(super) fn apply_request_method(
         }
         "body_from" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.body_from expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.body_from expects a string path".to_string(),
                 ));
             };
@@ -168,13 +168,13 @@ pub(super) fn apply_request_method(
         }
         "form_from" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.form_from expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.form_from expects a string path".to_string(),
                 ));
             };
@@ -201,14 +201,14 @@ pub(super) fn apply_request_method(
         }
         "type" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.type expects 1 argument (JSON, TEXT, or XML), got {}",
                     args.len()
                 )));
             }
 
             let Value::String(body_type) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.type expects JSON, TEXT, or XML".to_string(),
                 ));
             };
@@ -218,7 +218,7 @@ pub(super) fn apply_request_method(
                 "TEXT" => "text/plain",
                 "XML" => "application/xml",
                 other => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "request.type expects JSON, TEXT, or XML, got '{other}'"
                     )))
                 }
@@ -237,20 +237,20 @@ pub(super) fn apply_request_method(
         }
         "retries" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.retries expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::Integer(times) = args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.retries expects a non-negative integer".to_string(),
                 ));
             };
 
             if times < 0 {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "request.retries expects a non-negative integer".to_string(),
                 ));
             }
@@ -277,7 +277,7 @@ pub(super) fn apply_request_method(
             match args.as_slice() {
                 [Value::Integer(ms), Value::String(message)] => {
                     if *ms < 0 {
-                        return Err(DefError::Runtime(
+                        return Err(DefError::type_error(
                             "request.timeout expects a non-negative integer".to_string(),
                         ));
                     }
@@ -287,21 +287,21 @@ pub(super) fn apply_request_method(
                 }
                 [Value::Integer(ms)] => {
                     if *ms < 0 {
-                        return Err(DefError::Runtime(
+                        return Err(DefError::type_error(
                             "request.timeout expects a non-negative integer".to_string(),
                         ));
                     }
                     request.timeout_ms = Some(*ms as u64);
                     Ok(RequestMethodResult::Request)
                 }
-                _ => Err(DefError::Runtime(
+                _ => Err(DefError::type_error(
                     "request.timeout expects timeout(ms) or timeout(ms, \"message\")".to_string(),
                 )),
             }
         }
         "inspect" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.inspect expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -353,12 +353,12 @@ pub(super) fn apply_request_method(
             let mock_list = match args.as_slice() {
                 [Value::Array(items)] => items.clone(),
                 [Value::Mock(m)] => vec![Value::Mock(m.clone())],
-                _ => return Err(DefError::Runtime("request.with_mocks expects an array of mocks or a single mock".to_string())),
+                _ => return Err(DefError::type_error("request.with_mocks expects an array of mocks or a single mock".to_string())),
             };
             for item in mock_list {
                 match item {
                     Value::Mock(m) => request.mocks.push(m),
-                    _ => return Err(DefError::Runtime("with_mocks array must contain only mock values".to_string())),
+                    _ => return Err(DefError::runtime("with_mocks array must contain only mock values".to_string())),
                 }
             }
             Ok(RequestMethodResult::Request)
@@ -372,7 +372,7 @@ pub(super) fn apply_request_method(
                     Some(snapshot_name.clone())
                 }
                 _ => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "{method} expects no argument or a snapshot name string"
                     )))
                 }
@@ -389,7 +389,7 @@ pub(super) fn apply_request_method(
         }
         "do" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.do expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -413,7 +413,7 @@ pub(super) fn apply_request_method(
             if request.mock_with_snapshot && recorded && !ctx.update_snapshots {
                 let response = snapshots::read(&snapshots_dir, &snapshot_name, &request.method, &path)
                     .ok_or_else(|| {
-                        DefError::Runtime(format!(
+                        DefError::runtime(format!(
                             "snapshot '{}' is invalid: its .sdef file must contain a status code",
                             snapshots_dir.join(&snapshot_name).display()
                         ))
@@ -436,7 +436,7 @@ pub(super) fn apply_request_method(
         }
         "status" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "request.status expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -450,11 +450,12 @@ pub(super) fn apply_request_method(
                 .status
                 .map(Value::Integer)
                 .map(RequestMethodResult::Value)
-                .ok_or_else(|| DefError::Runtime("request has not been executed".to_string()))
+                .ok_or_else(|| DefError::runtime("request has not been executed".to_string()))
         }
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::runtime(format!(
             "unknown request method '{name}'"
-        ))),
+        ))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -465,7 +466,7 @@ fn set_request_header(
 ) -> DefResult<()> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "request header name cannot be empty".to_string(),
         ));
     }
@@ -483,7 +484,7 @@ fn set_request_query_string(
 ) -> DefResult<()> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "request query string name cannot be empty".to_string(),
         ));
     }
@@ -506,14 +507,14 @@ pub(super) fn name_value_args(method: &str, args: Vec<Value>) -> DefResult<(Stri
     let (name, value) = match args.as_slice() {
         [Value::Tuple { key, value }] => (key.clone(), value.as_ref()),
         [Value::String(name), value] => (name.clone(), value),
-        [_, _] => return Err(DefError::Runtime(format!("{usage}: the name must be a string"))),
-        [_] => return Err(DefError::Runtime(format!("{usage}, got a single non-tuple argument"))),
+        [_, _] => return Err(DefError::runtime(format!("{usage}: the name must be a string"))),
+        [_] => return Err(DefError::runtime(format!("{usage}, got a single non-tuple argument"))),
         _ => {
-            return Err(DefError::Runtime(format!("{usage}, got {} arguments", args.len())))
+            return Err(DefError::runtime(format!("{usage}, got {} arguments", args.len())))
         }
     };
     let value = primitive_to_string(value).map_err(|_| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "{method} value must be a string, integer, float, or boolean"
         ))
     })?;
@@ -526,7 +527,7 @@ fn request_var_from_args(args: Vec<Value>) -> DefResult<(String, String)> {
             let string_value = primitive_to_string(value.as_ref())?;
             Ok((key.clone(), string_value))
         }
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::type_error(format!(
             "request.with_var expects 1 variable identifier, got {}",
             args.len()
         ))),
@@ -539,7 +540,7 @@ fn primitive_to_string(value: &Value) -> DefResult<String> {
         Value::Integer(n) => Ok(n.to_string()),
         Value::Float(f) => Ok(f.to_string()),
         Value::Boolean(b) => Ok(b.to_string()),
-        _ => Err(DefError::Runtime(
+        _ => Err(DefError::runtime(
             "request.with_var variable must be a string, integer, float, or boolean".to_string(),
         )),
     }
@@ -548,7 +549,7 @@ fn primitive_to_string(value: &Value) -> DefResult<String> {
 fn set_request_var(vars: &mut Vec<(String, String)>, name: &str, value: &str) -> DefResult<()> {
     let name = name.trim();
     if name.is_empty() {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "request.with_var variable name cannot be empty".to_string(),
         ));
     }
@@ -601,23 +602,26 @@ fn find_unresolved(text: &str) -> Option<String> {
 fn check_unresolved_vars(request: &RequestValue) -> DefResult<()> {
     for (header_name, value) in &request.headers {
         if let Some(placeholder) = find_unresolved(value) {
-            return Err(DefError::Runtime(format!(
-                "header '{header_name}' contains unresolved template variable '{{{{{placeholder}}}}}' — register it with with_var({placeholder})"
-            )));
+            return Err(DefError::runtime(format!(
+                "header '{header_name}' contains unresolved template variable '{{{{{placeholder}}}}}'"
+            ))
+            .with_hint(format!("register it with with_var({placeholder})")));
         }
     }
     for (param_name, value) in &request.query_strings {
         if let Some(placeholder) = find_unresolved(value) {
-            return Err(DefError::Runtime(format!(
-                "query string '{param_name}' contains unresolved template variable '{{{{{placeholder}}}}}' — register it with with_var({placeholder})"
-            )));
+            return Err(DefError::runtime(format!(
+                "query string '{param_name}' contains unresolved template variable '{{{{{placeholder}}}}}'"
+            ))
+            .with_hint(format!("register it with with_var({placeholder})")));
         }
     }
     if let Some(body) = &request.body {
         if let Some(placeholder) = find_unresolved(body) {
-            return Err(DefError::Runtime(format!(
-                "request body contains unresolved template variable '{{{{{placeholder}}}}}' — register it with with_var({placeholder})"
-            )));
+            return Err(DefError::runtime(format!(
+                "request body contains unresolved template variable '{{{{{placeholder}}}}}'"
+            ))
+            .with_hint(format!("register it with with_var({placeholder})")));
         }
     }
     Ok(())
@@ -631,7 +635,7 @@ pub(super) fn read_headers_file(
 ) -> DefResult<Vec<(String, String)>> {
     let path = resolve_path(base_dir, header_path);
     let source = fs::read_to_string(&path).map_err(|error| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "{method} failed to read '{}': {error}",
             path.display()
         ))
@@ -644,7 +648,7 @@ pub(super) fn read_headers_file(
 pub(super) fn read_body_file(method: &str, base_dir: &Path, body_path: &str) -> DefResult<String> {
     let path = resolve_path(base_dir, body_path);
     fs::read_to_string(&path).map_err(|error| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "{method} failed to read '{}': {error}",
             path.display()
         ))
@@ -657,7 +661,7 @@ fn read_query_string_file(
 ) -> DefResult<Vec<(String, String)>> {
     let path = resolve_path(base_dir, query_string_path);
     let source = fs::read_to_string(&path).map_err(|error| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "request.query_string_from failed to read '{}': {error}",
             path.display()
         ))
@@ -677,14 +681,14 @@ pub(super) fn parse_headers_source(source: &str, context: &str) -> DefResult<Vec
         }
 
         let Some((name, value)) = line.split_once(':') else {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid header line {line_number} in '{context}': expected 'Name: value'"
             )));
         };
 
         let name = name.trim();
         if name.is_empty() {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid header line {line_number} in '{context}': header name cannot be empty"
             )));
         }
@@ -706,14 +710,14 @@ fn parse_query_string_source(source: &str, context: &str) -> DefResult<Vec<(Stri
         }
 
         let Some((name, value)) = line.split_once(':') else {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid query string line {line_number} in '{context}': expected 'Name: value'"
             )));
         };
 
         let name = name.trim();
         if name.is_empty() {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid query string line {line_number} in '{context}': query string name cannot be empty"
             )));
         }
@@ -741,7 +745,7 @@ fn url_encode(s: &str) -> String {
 fn read_form_file(base_dir: &Path, form_path: &str) -> DefResult<Vec<(String, String)>> {
     let path = resolve_path(base_dir, form_path);
     let source = fs::read_to_string(&path).map_err(|e| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "request.form_from failed to read '{}': {e}",
             path.display()
         ))
@@ -757,14 +761,14 @@ fn parse_form_source(source: &str, context: &str) -> DefResult<Vec<(String, Stri
             continue;
         }
         let Some((key, value)) = trimmed.split_once(':') else {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid form line {} in '{context}': expected 'key: value'",
                 index + 1
             )));
         };
         let key = key.trim();
         if key.is_empty() {
-            return Err(DefError::Runtime(format!(
+            return Err(DefError::runtime(format!(
                 "invalid form line {} in '{context}': field name cannot be empty",
                 index + 1
             )));
@@ -795,8 +799,8 @@ fn execute_http_request(request: &mut RequestValue, mock_calls: &mut MockCalls) 
                 }
                 return Ok(value);
             }
-            Err(DefError::Request(msg)) => {
-                last_error = msg;
+            Err(error @ DefError::Request(_)) => {
+                last_error = error.message();
                 if attempt + 1 < max_attempts {
                     let delay_ms = backoff_delay(&request.backoff, attempt);
                     if delay_ms > 0 {
@@ -808,7 +812,7 @@ fn execute_http_request(request: &mut RequestValue, mock_calls: &mut MockCalls) 
         }
     }
 
-    Err(DefError::Request(last_error))
+    Err(DefError::request(last_error))
 }
 
 /// The response of the mock that matches `request`, if any (see
@@ -831,10 +835,11 @@ fn mocked_response(
         return Ok(None);
     };
     if !mock.configured {
-        return Err(DefError::Runtime(format!(
-            "mock for {} {} has no reply configured — call .reply() or .fail()",
+        return Err(DefError::runtime(format!(
+            "mock for {} {} has no reply configured",
             mock.method, mock.url
-        )));
+        ))
+        .with_hint("call .reply() or .fail()"));
     }
     if apply_delay && mock.delay_ms > 0 {
         thread::sleep(Duration::from_millis(mock.delay_ms));
@@ -857,7 +862,7 @@ fn request_path(request: &RequestValue) -> DefResult<String> {
     request
         .path
         .clone()
-        .ok_or_else(|| DefError::Runtime("request.path must be set before request.do".to_string()))
+        .ok_or_else(|| DefError::runtime("request.path must be set before request.do".to_string()))
 }
 
 /// Resolves a request under `def check` without touching the network.
@@ -972,7 +977,7 @@ fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls)
             } else {
                 format!("request failed: {transport}")
             };
-            return Err(DefError::Request(msg));
+            return Err(DefError::request(msg));
         }
     };
 
@@ -989,7 +994,7 @@ fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls)
 
     let body = response
         .into_string()
-        .map_err(|error| DefError::Request(format!("failed to read response body: {error}")))?;
+        .map_err(|error| DefError::request(format!("failed to read response body: {error}")))?;
 
     Ok(Value::Response(ResponseValue {
         status,
@@ -1015,18 +1020,18 @@ fn backoff_delay(strategy: &BackoffStrategy, attempt: usize) -> u64 {
 
 fn parse_backoff_ms(method: &str, args: &[Value]) -> DefResult<u64> {
     if args.len() != 1 {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::type_error(format!(
             "request.{method} expects 1 argument, got {}",
             args.len()
         )));
     }
     let Value::Integer(ms) = args[0] else {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::type_error(format!(
             "request.{method} expects a non-negative integer in milliseconds"
         )));
     };
     if ms < 0 {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::type_error(format!(
             "request.{method} expects a non-negative integer in milliseconds"
         )));
     }
@@ -1203,7 +1208,7 @@ fn parse_xml_path_syntax(path: &str) -> Result<Vec<RawXmlPathSegment>, String> {
 // (as registered via `xml_ns(prefix, uri)`). Unprefixed segments are left
 // namespace-agnostic, preserving pre-1.0 path behavior exactly.
 fn resolve_xml_path(path: &str, namespaces: &[(String, String)]) -> DefResult<Vec<XmlPathSegment>> {
-    let raw = parse_xml_path_syntax(path).map_err(DefError::Runtime)?;
+    let raw = parse_xml_path_syntax(path).map_err(DefError::runtime)?;
     raw.into_iter()
         .map(|seg| {
             let namespace_uri = match seg.prefix {
@@ -1213,7 +1218,7 @@ fn resolve_xml_path(path: &str, namespaces: &[(String, String)]) -> DefResult<Ve
                         .find(|(p, _)| *p == prefix)
                         .map(|(_, uri)| uri.clone())
                         .ok_or_else(|| {
-                            DefError::Runtime(format!("unknown xml namespace prefix '{prefix}'"))
+                            DefError::runtime(format!("unknown xml namespace prefix '{prefix}'"))
                         })?,
                 ),
                 None => None,
@@ -1292,7 +1297,7 @@ pub(super) fn apply_response_xml_ns(response: &mut ResponseValue, args: Vec<Valu
     let (prefix, uri) = match args.as_slice() {
         [Value::String(prefix), Value::String(uri)] => (prefix.clone(), uri.clone()),
         _ => {
-            return Err(DefError::Runtime(
+            return Err(DefError::type_error(
                 "response.xml_ns expects (prefix, uri) as strings".to_string(),
             ))
         }
@@ -1300,12 +1305,12 @@ pub(super) fn apply_response_xml_ns(response: &mut ResponseValue, args: Vec<Valu
 
     let prefix = prefix.trim().to_string();
     if prefix.is_empty() {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "xml namespace prefix cannot be empty".to_string(),
         ));
     }
     if uri.is_empty() {
-        return Err(DefError::Runtime(
+        return Err(DefError::runtime(
             "xml namespace uri cannot be empty".to_string(),
         ));
     }
@@ -1342,7 +1347,7 @@ pub(super) fn call_response_method(
     match name {
         "body" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.body expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1352,7 +1357,7 @@ pub(super) fn call_response_method(
         }
         "status" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.status expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1362,7 +1367,7 @@ pub(super) fn call_response_method(
         }
         "headers" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.headers expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1381,14 +1386,14 @@ pub(super) fn call_response_method(
         }
         "header" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.header expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(name) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.header expects a string header name".to_string(),
                 ));
             };
@@ -1404,7 +1409,7 @@ pub(super) fn call_response_method(
         }
         "duration" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.duration expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1414,7 +1419,7 @@ pub(super) fn call_response_method(
         }
         "ok" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.ok expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1426,7 +1431,7 @@ pub(super) fn call_response_method(
         }
         "size" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.size expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1436,7 +1441,7 @@ pub(super) fn call_response_method(
         }
         "content_type" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.content_type expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1454,14 +1459,14 @@ pub(super) fn call_response_method(
         }
         "body_contains" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.body_contains expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(search) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.body_contains expects a string argument".to_string(),
                 ));
             };
@@ -1470,7 +1475,7 @@ pub(super) fn call_response_method(
         }
         "describe_status" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.describe_status expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1511,7 +1516,7 @@ pub(super) fn call_response_method(
         }
         "inspect" => {
             if !args.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.inspect expects 0 arguments, got {}",
                     args.len()
                 )));
@@ -1541,73 +1546,73 @@ pub(super) fn call_response_method(
         }
         "json" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.json expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.json expects a string path argument".to_string(),
                 ));
             };
             let root: serde_json::Value = serde_json::from_str(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid JSON".to_string()))?;
-            let segments = parse_json_path(path).map_err(DefError::Runtime)?;
+                .map_err(|_| DefError::runtime("response body is not valid JSON".to_string()))?;
+            let segments = parse_json_path(path).map_err(DefError::runtime)?;
             let found = navigate_json(&root, &segments)
-                .ok_or_else(|| DefError::Runtime(format!("json path '{path}' not found")))?;
+                .ok_or_else(|| DefError::runtime(format!("json path '{path}' not found")))?;
             Ok(json_to_def_value(found))
         }
         "json_exists" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.json_exists expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.json_exists expects a string path argument".to_string(),
                 ));
             };
             let root: serde_json::Value = serde_json::from_str(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid JSON".to_string()))?;
-            let segments = parse_json_path(path).map_err(DefError::Runtime)?;
+                .map_err(|_| DefError::runtime("response body is not valid JSON".to_string()))?;
+            let segments = parse_json_path(path).map_err(DefError::runtime)?;
             Ok(Value::Boolean(navigate_json(&root, &segments).is_some()))
         }
         "xml" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.xml expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.xml expects a string path argument".to_string(),
                 ));
             };
             let doc = roxmltree::Document::parse(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("response body is not valid XML".to_string()))?;
             let segments = resolve_xml_path(path, &response.namespaces)?;
             let node = navigate_xml(&doc, &segments)
-                .ok_or_else(|| DefError::Runtime(format!("xml path '{path}' not found")))?;
+                .ok_or_else(|| DefError::runtime(format!("xml path '{path}' not found")))?;
             Ok(Value::String(xml_node_text(node)))
         }
         "xml_all" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.xml_all expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.xml_all expects a string path argument".to_string(),
                 ));
             };
             let doc = roxmltree::Document::parse(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("response body is not valid XML".to_string()))?;
             let segments = resolve_xml_path(path, &response.namespaces)?;
             let items = navigate_xml_all(&doc, &segments)
                 .into_iter()
@@ -1618,23 +1623,23 @@ pub(super) fn call_response_method(
         }
         "xml_attr" => {
             if args.len() != 2 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.xml_attr expects 2 arguments, got {}",
                     args.len()
                 )));
             }
             let (Value::String(path), Value::String(attr_name)) = (&args[0], &args[1]) else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.xml_attr expects (path, attribute_name) as strings".to_string(),
                 ));
             };
             let doc = roxmltree::Document::parse(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("response body is not valid XML".to_string()))?;
             let segments = resolve_xml_path(path, &response.namespaces)?;
             let node = navigate_xml(&doc, &segments)
-                .ok_or_else(|| DefError::Runtime(format!("xml path '{path}' not found")))?;
+                .ok_or_else(|| DefError::runtime(format!("xml path '{path}' not found")))?;
             let value = node.attribute(attr_name.as_str()).ok_or_else(|| {
-                DefError::Runtime(format!(
+                DefError::runtime(format!(
                     "xml attribute '{attr_name}' not found at '{path}'"
                 ))
             })?;
@@ -1642,18 +1647,18 @@ pub(super) fn call_response_method(
         }
         "xml_attr_all" => {
             if args.len() != 2 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.xml_attr_all expects 2 arguments, got {}",
                     args.len()
                 )));
             }
             let (Value::String(path), Value::String(attr_name)) = (&args[0], &args[1]) else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.xml_attr_all expects (path, attribute_name) as strings".to_string(),
                 ));
             };
             let doc = roxmltree::Document::parse(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("response body is not valid XML".to_string()))?;
             let segments = resolve_xml_path(path, &response.namespaces)?;
             let items = navigate_xml_all(&doc, &segments)
                 .into_iter()
@@ -1664,73 +1669,73 @@ pub(super) fn call_response_method(
         }
         "xml_exists" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.xml_exists expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.xml_exists expects a string path argument".to_string(),
                 ));
             };
             let doc = roxmltree::Document::parse(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("response body is not valid XML".to_string()))?;
             let segments = resolve_xml_path(path, &response.namespaces)?;
             Ok(Value::Boolean(navigate_xml(&doc, &segments).is_some()))
         }
         "xml_count" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.xml_count expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(path) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.xml_count expects a string path argument".to_string(),
                 ));
             };
             let doc = roxmltree::Document::parse(&response.body)
-                .map_err(|_| DefError::Runtime("response body is not valid XML".to_string()))?;
+                .map_err(|_| DefError::runtime("response body is not valid XML".to_string()))?;
             let segments = resolve_xml_path(path, &response.namespaces)?;
             Ok(Value::Integer(navigate_xml_all(&doc, &segments).len() as i64))
         }
-        "xml_ns" => Err(DefError::Runtime(
+        "xml_ns" => Err(DefError::runtime(
             "response.xml_ns must be called directly on a named response variable, e.g. res.xml_ns(\"prefix\", \"uri\")"
                 .to_string(),
         )),
         "body_matches" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.body_matches expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(pattern) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.body_matches expects a string regex pattern".to_string(),
                 ));
             };
             let re = Regex::new(pattern).map_err(|e| {
-                DefError::Runtime(format!("response.body_matches: invalid regex '{pattern}': {e}"))
+                DefError::runtime(format!("response.body_matches: invalid regex '{pattern}': {e}"))
             })?;
             Ok(Value::Boolean(re.is_match(&response.body)))
         }
         "html" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.html expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(selector_str) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.html expects a string CSS selector".to_string(),
                 ));
             };
             let selector = Selector::parse(selector_str).map_err(|_| {
-                DefError::Runtime(format!("response.html: invalid CSS selector '{selector_str}'"))
+                DefError::runtime(format!("response.html: invalid CSS selector '{selector_str}'"))
             })?;
             let document = Html::parse_document(&response.body);
             let text = document
@@ -1742,18 +1747,18 @@ pub(super) fn call_response_method(
         }
         "html_all" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.html_all expects 1 argument, got {}",
                     args.len()
                 )));
             }
             let Value::String(selector_str) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.html_all expects a string CSS selector".to_string(),
                 ));
             };
             let selector = Selector::parse(selector_str).map_err(|_| {
-                DefError::Runtime(format!(
+                DefError::runtime(format!(
                     "response.html_all: invalid CSS selector '{selector_str}'"
                 ))
             })?;
@@ -1766,20 +1771,20 @@ pub(super) fn call_response_method(
         }
         "html_attr" => {
             if args.len() != 2 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "response.html_attr expects 2 arguments, got {}",
                     args.len()
                 )));
             }
             let (Value::String(selector_str), Value::String(attr_name)) = (&args[0], &args[1])
             else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "response.html_attr expects (css_selector, attribute_name) as strings"
                         .to_string(),
                 ));
             };
             let selector = Selector::parse(selector_str).map_err(|_| {
-                DefError::Runtime(format!(
+                DefError::runtime(format!(
                     "response.html_attr: invalid CSS selector '{selector_str}'"
                 ))
             })?;
@@ -1798,7 +1803,7 @@ pub(super) fn call_response_method(
                 match arg {
                     Value::String(path) => ignore.push(path),
                     other => {
-                        return Err(DefError::Runtime(format!(
+                        return Err(DefError::type_error(format!(
                             "response.assert_snapshot expects paths to ignore as strings, got {}",
                             describe_value(&other)
                         )))
@@ -1830,16 +1835,16 @@ pub(super) fn call_response_method(
             }
 
             let Some(snapshot) = snapshots::read(&snapshots_dir, &snapshot_name, &response.method, &response.url) else {
-                return Err(DefError::Runtime(format!(
-                    "assert_snapshot: no snapshot 'snapshots/{snapshot_name}' for {} {} — \
-                     record it with .snapshot() or run with --update-snapshots",
+                return Err(DefError::runtime(format!(
+                    "assert_snapshot: no snapshot 'snapshots/{snapshot_name}' for {} {}",
                     response.method, response.url
-                )));
+                ))
+                .with_hint("record it with .snapshot() or run with --update-snapshots"));
             };
 
             let diffs = snapshots::compare(&snapshot, &response, &ignore)?;
             if !diffs.is_empty() {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "assert_snapshot failed for snapshots/{snapshot_name}:\n  {}",
                     diffs.join("\n  ")
                 )));
@@ -1847,9 +1852,10 @@ pub(super) fn call_response_method(
 
             Ok(Value::Response(response))
         }
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::runtime(format!(
             "unknown response method '{name}'"
-        ))),
+        ))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -1884,10 +1890,10 @@ pub(super) fn load_snapshot_for_mock(
             let name = snapshots::default_name(method, url, &[]);
             let snapshots_dir = base_dir.join("snapshots");
             snapshots::read(&snapshots_dir, &name, method, url).ok_or_else(|| {
-                DefError::Runtime(format!(
-                    "mock.from_snapshot: no snapshot 'snapshots/{name}' for {method} {url} \
-                     — record one with .snapshot() first, or pass the snapshot path"
+                DefError::runtime(format!(
+                    "mock.from_snapshot: no snapshot 'snapshots/{name}' for {method} {url}"
                 ))
+                .with_hint("record one with .snapshot() first, or pass the snapshot path")
             })?
         }
         Some(path) => {
@@ -1899,7 +1905,7 @@ pub(super) fn load_snapshot_for_mock(
             let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
             let stem = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
             snapshots::read(&dir, &stem, method, url).ok_or_else(|| {
-                DefError::Runtime(format!(
+                DefError::runtime(format!(
                     "mock.from_snapshot: snapshot '{}' not found (expected '{}.sdef')",
                     path.display(),
                     path.display()

@@ -1,6 +1,6 @@
 use chrono::{DateTime, Datelike, Local, Timelike};
 
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use crate::value::Value;
 
 pub(super) fn call_datetime_method(
@@ -11,14 +11,14 @@ pub(super) fn call_datetime_method(
     match name {
         "format" => {
             if args.len() != 1 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::type_error(format!(
                     "datetime.format expects 1 argument, got {}",
                     args.len()
                 )));
             }
 
             let Value::String(format) = &args[0] else {
-                return Err(DefError::Runtime(
+                return Err(DefError::type_error(
                     "datetime.format expects a string format".to_string(),
                 ));
             };
@@ -33,9 +33,10 @@ pub(super) fn call_datetime_method(
         "hour" => get_or_set_datetime_part(value, name, args, |value| i64::from(value.hour())),
         "minute" => get_or_set_datetime_part(value, name, args, |value| i64::from(value.minute())),
         "second" => get_or_set_datetime_part(value, name, args, |value| i64::from(value.second())),
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::runtime(format!(
             "unknown datetime method '{name}'"
-        ))),
+        ))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
@@ -56,10 +57,10 @@ fn get_or_set_datetime_part(
     match args.as_slice() {
         [] => Ok(Value::Integer(reader(value))),
         [Value::Integer(part)] => set_datetime_part(value, name, *part).map(Value::DateTime),
-        [_] => Err(DefError::Runtime(format!(
+        [_] => Err(DefError::type_error(format!(
             "datetime.{name} expects an integer value when setting"
         ))),
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::type_error(format!(
             "datetime.{name} expects 0 or 1 argument, got {}",
             args.len()
         ))),
@@ -90,7 +91,7 @@ fn set_datetime_part(value: DateTime<Local>, name: &str, part: i64) -> DefResult
     };
 
     updated.ok_or_else(|| {
-        DefError::Runtime(format!(
+        DefError::runtime(format!(
             "invalid datetime.{name} value {part} for current datetime"
         ))
     })

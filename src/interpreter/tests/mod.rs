@@ -11,6 +11,18 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 static TEMP_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
+/// Asserts that `actual` is the `expected` error: same kind, message and
+/// hint. Where it happened is not compared; tests about positions check the
+/// span directly.
+#[track_caller]
+pub fn assert_error(actual: &DefError, expected: DefError) {
+    let describe = |error: &DefError| {
+        let hint = error.report().and_then(|r| r.hint.clone());
+        (std::mem::discriminant(error), error.message(), hint)
+    };
+    assert_eq!(describe(actual), describe(&expected), "actual error: {actual:?}");
+}
+
 pub fn run(input: &str) -> Value {
     let mut lexer = Lexer::new(input);
     let tokens = lexer.tokenize().unwrap();
@@ -151,6 +163,7 @@ mod mock_matching;
 mod mocks;
 mod numeric;
 mod params;
+mod positions;
 mod query_string;
 mod strings;
 mod request;

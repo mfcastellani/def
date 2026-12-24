@@ -179,9 +179,23 @@ fn print_check() {
     text("  response is unknown and statements that read it are skipped (and counted).");
     text("  print() output and delay() pauses are suppressed; their arguments are still");
     text("  checked. Imports are loaded and validated recursively.");
+    text("  Reports every error, in line order, not just the first one; a statement");
+    text("  that failed leaves what it defines unknown, so later statements that");
+    text("  depend on it are skipped instead of failing too.");
     text("  Exits with code 0 on success, 1 on error.");
     section("SYNTAX");
     text("  def check <file.def>");
+    text("  def check <file.def> --format json   One JSON object: ok, errors, skipped");
+    section("OUTPUT");
+    text("  error[undefined-identifier]: undefined identifier 'nmae'");
+    text("   --> broken.def:3:17                file:line:column");
+    text("    |");
+    text("  3 | print(\"Hello, {{nmae}}\")");
+    text("    |                 ^^^^              the exact text the error is about");
+    text("    = hint: did you mean 'name'?       when the likely fix is known");
+    text("  The code in error[...] is stable. JSON errors carry code, stage, message,");
+    text("  file, line, column, length and hint. Codes: docs/cli.md#json-output");
+    text("  Colors are used on a terminal; set NO_COLOR to turn them off.");
     section("WHAT IS CAUGHT");
     text("  Lexer/parser errors   Syntax problems, invalid tokens");
     text("  Undefined variables   References to variables that were never declared,");
@@ -199,8 +213,7 @@ fn print_check() {
     text("  # workflow.def: syntax ok");
     text("  # note: 2 statements not verified — they read live HTTP responses ...");
     println!();
-    text("  def check broken.def");
-    text("  # runtime error: unknown request method 'retry' at line 5 in 'broken.def'");
+    text("  def check broken.def --format json   # the same errors, for tools");
 }
 
 fn print_array() {

@@ -44,7 +44,7 @@ assert(res.status() == 200)
         ".",
     )
     .unwrap_err();
-    assert_eq!(err, DefError::Runtime("assertion failed".to_string()));
+    assert_error(&err, DefError::runtime("assertion failed".to_string()));
 }
 
 #[test]
@@ -75,7 +75,7 @@ print(id + missing)
         ".",
     )
     .unwrap_err();
-    assert_eq!(err, DefError::Runtime("undefined identifier 'missing'".to_string()));
+    assert_error(&err, DefError::runtime("undefined identifier 'missing'".to_string()));
 }
 
 #[test]
@@ -88,7 +88,7 @@ assert(res.jsn("$.id") == 1)
         ".",
     )
     .unwrap_err();
-    assert_eq!(err, DefError::Runtime("unknown response method 'jsn'".to_string()));
+    assert_error(&err, DefError::runtime("unknown response method 'jsn'".to_string()));
 }
 
 #[test]
@@ -159,13 +159,13 @@ def res as response(request(GET).path("https://api.example.com/").headers_from("
         &dir,
     )
     .unwrap_err();
-    assert!(matches!(err, DefError::Runtime(ref m) if m.contains("{{token}}")), "{err:?}");
+    assert!(matches!(err, DefError::Runtime(ref m) if m.message.contains("{{token}}")), "{err:?}");
 }
 
 #[test]
 fn dry_run_evaluates_print_arguments() {
     let err = check("print(1 + missing)", ".").unwrap_err();
-    assert_eq!(err, DefError::Runtime("undefined identifier 'missing'".to_string()));
+    assert_error(&err, DefError::runtime("undefined identifier 'missing'".to_string()));
 }
 
 #[test]
@@ -226,5 +226,77 @@ assert(code == 6)
         ".",
     )
     .unwrap_err();
-    assert_eq!(err, DefError::Runtime("assertion failed".to_string()));
+    assert_error(&err, DefError::runtime("assertion failed".to_string()));
+}
+
+fn check_all(input: &str) -> Vec<String> {
+    let tokens = Lexer::new(input).tokenize().unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut interpreter = Interpreter::with_base_dir(".").with_dry_run(true);
+    let first = interpreter.interpret(&program).err();
+    let errors: Vec<String> =
+        interpreter.dry_run_errors().iter().map(ToString::to_string).collect();
+    assert_eq!(first.map(|e| e.to_string()), errors.first().cloned(), "interpret returns the first");
+    errors
+}
+
+#[test]
+fn dry_run_collects_errors_from_every_top_level_statement() {
+    let errors = check_all(
+        r#"
+def x as integer(1)
+assert(x == 2, "first")
+def s as string("a")
+s.nope()
+assert(x == 3, "second")
+"#,
+    );
+    assert_eq!(
+        errors,
+        vec![
+            "runtime error: assertion failed: first at line 3",
+            "runtime error: undefined string method 'nope' on value \"a\" at line 5",
+            "runtime error: assertion failed: second at line 6",
+        ]
+    );
+}
+
+#[test]
+fn dry_run_does_not_cascade_from_a_failed_definition() {
+    // `total` could not be computed: statements reading it are skipped, not
+    // reported as failures of their own.
+    let errors = check_all(
+        r#"
+def base as integer(1)
+def total as integer(base.nope())
+assert(total == 5)
+def doubled as integer(total * 2)
+assert(doubled == 10)
+"#,
+    );
+    assert_eq!(errors.len(), 1, "{errors:?}");
+}
+
+#[test]
+fn run_mode_still_stops_at_the_first_error() {
+    let tokens = Lexer::new("assert(false, \"one\")\nassert(false, \"two\")\n").tokenize().unwrap();
+    let program = Parser::new(tokens).parse_program().unwrap();
+    let mut interpreter = Interpreter::with_base_dir(".");
+    let error = interpreter.interpret(&program).unwrap_err();
+    assert_eq!(error.to_string(), "runtime error: assertion failed: one at line 1");
+    assert!(interpreter.dry_run_errors().is_empty());
+}
+
+#[test]
+fn a_failed_expect_does_not_hide_later_assertions_on_the_response() {
+    let errors = check_all(
+        r#"
+def m as mock(GET, "https://api.example.com/x").reply(404, """{"error": "nope"}""")
+def res as response(request(GET).path("https://api.example.com/x").with_mocks(m).do())
+res.expect(status == 200)
+assert(res.json("$.error") == null, "has error")
+"#,
+    );
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(errors[1].contains("assertion failed: has error"), "{errors:?}");
 }

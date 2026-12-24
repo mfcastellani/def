@@ -4,13 +4,17 @@ use crate::ast::{
     MatchPattern, Parameter,
     Program, Statement, Stmt, Type, UnaryOperator, VariableDefinition, WhileLoop,
 };
-use crate::error::{DefError, DefResult};
-use crate::lexer::{Lexer, TemplatePart, Token};
+use crate::error::{DefError, DefResult, ErrorCode, Span};
+use crate::lexer::{Lexer, Spanned, TemplatePart, Token};
 
 pub struct Parser {
-    tokens: Vec<(Token, usize)>,
+    tokens: Vec<Spanned>,
     position: usize,
-    current_line: usize,
+    /// Span of the last token consumed.
+    current_span: Span,
+    /// Names seen so far, one frame per statement being parsed (innermost
+    /// last), so each `Stmt` gets the names it mentions directly.
+    names: Vec<Vec<(String, Span)>>,
     parsing_match_value: bool,
     parsing_block_header: bool,
 }
@@ -18,32 +22,34 @@ pub struct Parser {
 /// Error for a `{{...}}` string in a position that needs a plain literal
 /// (import paths, env file paths, match patterns, HTTP methods): those are
 /// resolved before the script runs, or are constants.
-fn literal_only_error(what: &str, line: usize) -> DefError {
-    DefError::Parse(format!(
-        "{what} must be a plain string literal at line {line}: {{{{...}}}} interpolation is not allowed here"
-    ))
-}
-
-/// Removes an " at line N" reference from an error message.
-fn strip_line_reference(message: &str) -> String {
-    let Some(start) = message.find(" at line ") else {
-        return message.to_string();
-    };
-    let rest = &message[start + " at line ".len()..];
-    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    format!("{}{}", &message[..start], &rest[digits..])
+fn literal_only_error(what: &str, span: Span) -> DefError {
+    DefError::parse(format!("{what} must be a plain string literal"))
+        .with_code(ErrorCode::InvalidInterpolation)
+        .with_hint("{{...}} interpolation is not allowed here")
+        .at(span)
 }
 
 impl Parser {
-    pub fn new(tokens: Vec<(Token, usize)>) -> Self {
-        let first_line = tokens.first().map(|(_, l)| *l).unwrap_or(1);
+    pub fn new(tokens: Vec<Spanned>) -> Self {
+        let first_span = tokens.first().map(|(_, span)| *span).unwrap_or_default();
         Self {
             tokens,
             position: 0,
-            current_line: first_line,
+            current_span: first_span,
+            names: vec![Vec::new()],
             parsing_match_value: false,
             parsing_block_header: false,
         }
+    }
+
+    /// A syntax error at the token just consumed.
+    fn error_at_current(&self, message: String) -> DefError {
+        DefError::parse(message).at(self.current_span)
+    }
+
+    /// A syntax error at the next token, not yet consumed.
+    fn error_at_peek(&self, message: String) -> DefError {
+        DefError::parse(message).at(self.peek_span())
     }
 
     pub fn parse_program(&mut self) -> DefResult<Program> {
@@ -58,10 +64,86 @@ impl Parser {
         Ok(Program { statements })
     }
 
+    /// Like `parse_program`, but after a statement fails to parse it skips to
+    /// the next statement and carries on, so `def check` can report every
+    /// syntax error at once. On failure the error list is never empty.
+    pub fn parse_program_all(&mut self) -> Result<Program, Vec<DefError>> {
+        let mut statements = Vec::new();
+        let mut errors = Vec::new();
+
+        self.skip_newlines();
+        while !self.is_at_end() {
+            let start = self.position;
+            match self.parse_statement() {
+                Ok(stmt) => statements.push(stmt),
+                Err(error) => {
+                    errors.push(error);
+                    self.skip_statement_from(start);
+                }
+            }
+            self.skip_newlines();
+        }
+
+        if errors.is_empty() {
+            Ok(Program { statements })
+        } else {
+            Err(errors)
+        }
+    }
+
+    /// Error recovery: moves to the end of the statement that starts at
+    /// `start`. A statement ends at a line break outside any brackets, unless
+    /// the next line continues the statement (`.header(...)`, `else`). An unclosed
+    /// bracket therefore skips to the end of the file: one error, not a
+    /// cascade of confusing ones.
+    fn skip_statement_from(&mut self, start: usize) {
+        self.position = start;
+        let mut depth = 0usize;
+        while !self.is_at_end() {
+            match self.advance() {
+                Token::LeftParen | Token::LeftBracket => depth += 1,
+                Token::RightParen | Token::RightBracket => depth = depth.saturating_sub(1),
+                Token::Newline if depth == 0 => {
+                    let resume = self.position;
+                    self.skip_newlines();
+                    if !self.check(&Token::Dot) && !self.check(&Token::Else) {
+                        self.position = resume;
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     fn parse_statement(&mut self) -> DefResult<Stmt> {
-        let line = self.peek_line();
-        let inner = self.parse_statement_kind()?;
-        Ok(Stmt { inner, line })
+        let start_position = self.position;
+        let start = self.peek_span();
+        self.names.push(Vec::new());
+        let inner = self.parse_statement_kind();
+        let names = self.names.pop().unwrap_or_default();
+        Ok(Stmt { inner: inner?, span: self.statement_span(start_position, start), names })
+    }
+
+    /// From the statement's first token to the last of its tokens on the same
+    /// line: a multi-line statement is shown by its first line.
+    fn statement_span(&self, start_position: usize, start: Span) -> Span {
+        let end = self.tokens[start_position..self.position]
+            .iter()
+            .filter(|(token, span)| {
+                span.line == start.line && !matches!(token, Token::Newline | Token::Eof)
+            })
+            .map(|(_, span)| span.column + span.length)
+            .max()
+            .unwrap_or(start.column + start.length);
+        Span::new(start.line, start.column, end.saturating_sub(start.column))
+    }
+
+    /// Records a consumed identifier in the statement being parsed.
+    fn note_name(&mut self, token: &Token, span: Span) {
+        if let (Token::Identifier(name), Some(frame)) = (token, self.names.last_mut()) {
+            frame.push((name.clone(), span));
+        }
     }
 
     fn parse_statement_kind(&mut self) -> DefResult<Statement> {
@@ -105,10 +187,7 @@ impl Parser {
             Token::Equal => Ok(AssignmentOperator::Assign),
             Token::PlusEqual => Ok(AssignmentOperator::AddAssign),
             Token::MinusEqual => Ok(AssignmentOperator::SubtractAssign),
-            token => Err(DefError::Parse(format!(
-                "expected assignment operator at line {}, found {token}",
-                self.current_line
-            ))),
+            token => Err(self.error_at_current(format!("expected assignment operator, found {token}"))),
         }
     }
 
@@ -195,10 +274,7 @@ impl Parser {
             Type::File => {
                 let mode = match self.advance() {
                     Token::Identifier(m) => m.to_uppercase(),
-                    token => return Err(DefError::Parse(format!(
-                        "expected file mode (READ, WRITE, or APPEND) at line {}, found {token}",
-                        self.current_line
-                    ))),
+                    token => return Err(self.error_at_current(format!("expected file mode (READ, WRITE, or APPEND), found {token}"))),
                 };
                 self.consume(&Token::RightParen, "expected ')' after file mode")?;
                 let base = Expression::File { mode };
@@ -210,12 +286,9 @@ impl Parser {
                     Token::Identifier(m) => m.to_ascii_uppercase(),
                     Token::String(m) => m.to_ascii_uppercase(),
                     Token::Template(_) => {
-                        return Err(literal_only_error("the HTTP method in mock(...)", self.current_line))
+                        return Err(literal_only_error("the HTTP method in mock(...)", self.current_span))
                     }
-                    token => return Err(DefError::Parse(format!(
-                        "expected HTTP method in mock(...) at line {}, found {token}",
-                        self.current_line
-                    ))),
+                    token => return Err(self.error_at_current(format!("expected HTTP method in mock(...), found {token}"))),
                 };
                 self.skip_newlines();
                 self.consume(&Token::Comma, "expected ',' after mock method")?;
@@ -295,12 +368,9 @@ impl Parser {
         self.consume(&Token::LeftParen, "expected '(' after 'imported'")?;
         let path = match self.advance() {
             Token::String(path) => path,
-            Token::Template(_) => return Err(literal_only_error("the import path", self.current_line)),
+            Token::Template(_) => return Err(literal_only_error("the import path", self.current_span)),
             token => {
-                return Err(DefError::Parse(format!(
-                    "expected import path string at line {}, found {token}",
-                    self.current_line
-                )));
+                return Err(self.error_at_current(format!("expected import path string, found {token}")));
             }
         };
         self.consume(&Token::RightParen, "expected ')' after import path")?;
@@ -312,12 +382,9 @@ impl Parser {
         self.consume(&Token::LeftParen, "expected '(' after 'envvars'")?;
         let path = match self.advance() {
             Token::String(path) => path,
-            Token::Template(_) => return Err(literal_only_error("the env file path", self.current_line)),
+            Token::Template(_) => return Err(literal_only_error("the env file path", self.current_span)),
             token => {
-                return Err(DefError::Parse(format!(
-                    "expected env file path string at line {}, found {token}",
-                    self.current_line
-                )));
+                return Err(self.error_at_current(format!("expected env file path string, found {token}")));
             }
         };
         self.consume(&Token::RightParen, "expected ')' after env file path")?;
@@ -393,10 +460,7 @@ impl Parser {
             Token::TypeMock => Ok(Type::Mock),
             Token::TypeFile => Ok(Type::File),
             Token::Identifier(name) if name == "response" => Ok(Type::Response),
-            token => Err(DefError::Parse(format!(
-                "expected type at line {}, found {token}",
-                self.current_line
-            ))),
+            token => Err(self.error_at_current(format!("expected type, found {token}"))),
         }
     }
 
@@ -565,33 +629,41 @@ impl Parser {
     /// expression, so syntax errors in placeholders are reported at parse time
     /// (and by `def check` / the editor) rather than when the string is used.
     fn parse_interpolated(&mut self, parts: Vec<TemplatePart>) -> DefResult<Expression> {
-        let line = self.current_line;
+        let string_span = self.current_span;
         let mut result = Vec::with_capacity(parts.len());
         for part in parts {
             match part {
                 TemplatePart::Literal(text) => result.push(InterpolatedPart::Literal(text)),
-                TemplatePart::Code(code) => {
+                TemplatePart::Code(code, origins) => {
+                    // The placeholder is lexed and parsed on its own, but with
+                    // the source position of each character, so an error
+                    // inside it points into the string.
                     let invalid = |error: DefError| {
-                        let detail = match error {
-                            DefError::Lex(m) | DefError::Parse(m) | DefError::Runtime(m) => m,
-                            other => other.to_string(),
-                        };
-                        // Placeholder source is lexed on its own, so its line
-                        // numbers are relative to the placeholder; drop them.
-                        let detail = strip_line_reference(&detail);
-                        DefError::Parse(format!(
-                            "invalid expression '{{{{{code}}}}}' in string at line {line}: {detail}"
+                        let span = error.report().and_then(|r| r.span).unwrap_or(string_span);
+                        let hint = error.report().and_then(|r| r.hint.clone());
+                        DefError::parse(format!(
+                            "invalid expression '{{{{{code}}}}}' in string: {}",
+                            error.message()
                         ))
+                        .with_code(ErrorCode::InvalidInterpolation)
+                        .or_hint(hint)
+                        .at(span)
                     };
-                    let tokens = Lexer::new(&code).tokenize().map_err(invalid)?;
+                    let tokens = Lexer::with_origins(&code, origins).tokenize().map_err(invalid)?;
                     let mut parser = Parser::new(tokens);
                     let expression = parser.parse_expression().map_err(invalid)?;
                     parser.skip_newlines();
                     if !parser.check(&Token::Eof) {
-                        return Err(invalid(DefError::Parse(format!(
+                        let error = parser.error_at_peek(format!(
                             "unexpected {} after expression",
                             parser.peek()
-                        ))));
+                        ));
+                        return Err(invalid(error));
+                    }
+                    // Names inside the placeholder belong to this statement.
+                    let names = parser.names.into_iter().flatten();
+                    if let Some(frame) = self.names.last_mut() {
+                        frame.extend(names);
                     }
                     result.push(InterpolatedPart::Expression(expression));
                 }
@@ -623,10 +695,7 @@ impl Parser {
                     Token::Identifier(method) => method,
                     Token::String(method) => method,
                     token => {
-                        return Err(DefError::Parse(format!(
-                            "request expression expects an HTTP method at line {}, found {token}",
-                            self.current_line
-                        )));
+                        return Err(self.error_at_current(format!("request expression expects an HTTP method, found {token}")));
                     }
                 };
                 self.consume(&Token::RightParen, "expected ')' after request method")?;
@@ -637,10 +706,7 @@ impl Parser {
                 let mode = match self.advance() {
                     Token::Identifier(m) => m.to_uppercase(),
                     token => {
-                        return Err(DefError::Parse(format!(
-                            "file expression expects a mode (READ, WRITE, or APPEND) at line {}, found {token}",
-                            self.current_line
-                        )));
+                        return Err(self.error_at_current(format!("file expression expects a mode (READ, WRITE, or APPEND), found {token}")));
                     }
                 };
                 self.consume(&Token::RightParen, "expected ')' after file mode")?;
@@ -653,12 +719,9 @@ impl Parser {
                     Token::Identifier(m) => m.to_ascii_uppercase(),
                     Token::String(m) => m.to_ascii_uppercase(),
                     Token::Template(_) => {
-                        return Err(literal_only_error("the HTTP method in mock(...)", self.current_line))
+                        return Err(literal_only_error("the HTTP method in mock(...)", self.current_span))
                     }
-                    token => return Err(DefError::Parse(format!(
-                        "expected HTTP method in mock(...) at line {}, found {token}",
-                        self.current_line
-                    ))),
+                    token => return Err(self.error_at_current(format!("expected HTTP method in mock(...), found {token}"))),
                 };
                 self.skip_newlines();
                 self.consume(&Token::Comma, "expected ',' after mock method")?;
@@ -686,10 +749,7 @@ impl Parser {
                 expression
             }
             token => {
-                return Err(DefError::Parse(format!(
-                    "expected expression at line {}, found {token}",
-                    self.current_line
-                )));
+                return Err(self.error_at_current(format!("expected expression, found {token}")));
             }
         };
 
@@ -885,11 +945,8 @@ impl Parser {
             Token::Boolean(value) => Ok(MatchPattern::Boolean(value)),
             Token::Null => Ok(MatchPattern::Null),
             Token::Identifier(name) if name == "_" => Ok(MatchPattern::Wildcard),
-            Token::Template(_) => Err(literal_only_error("a match pattern", self.current_line)),
-            token => Err(DefError::Parse(format!(
-                "expected match pattern at line {}, found {token}",
-                self.current_line
-            ))),
+            Token::Template(_) => Err(literal_only_error("a match pattern", self.current_span)),
+            token => Err(self.error_at_current(format!("expected match pattern, found {token}"))),
         }
     }
 
@@ -901,21 +958,14 @@ impl Parser {
         if self.matches(expected) {
             Ok(())
         } else {
-            Err(DefError::Parse(format!(
-                "{message} at line {}, found {}",
-                self.peek_line(),
-                self.peek()
-            )))
+            Err(self.error_at_peek(format!("{message}, found {}", self.peek())))
         }
     }
 
     fn consume_identifier(&mut self, message: &str) -> DefResult<String> {
         match self.advance() {
             Token::Identifier(name) => Ok(name),
-            token => Err(DefError::Parse(format!(
-                "{message} at line {}, found {token}",
-                self.current_line
-            ))),
+            token => Err(self.error_at_current(format!("{message}, found {token}"))),
         }
     }
 
@@ -924,17 +974,15 @@ impl Parser {
         match self.advance() {
             Token::Identifier(name) => Ok(name),
             Token::Do => Ok("do".to_string()),
-            token => Err(DefError::Parse(format!(
-                "expected member name after '.' at line {}, found {token}",
-                self.current_line
-            ))),
+            token => Err(self.error_at_current(format!("expected member name after '.', found {token}"))),
         }
     }
 
     fn matches(&mut self, expected: &Token) -> bool {
         if self.check(expected) {
-            if let Some((_, line)) = self.tokens.get(self.position) {
-                self.current_line = *line;
+            if let Some((token, span)) = self.tokens.get(self.position).cloned() {
+                self.current_span = span;
+                self.note_name(&token, span);
             }
             self.position += 1;
             true
@@ -957,11 +1005,12 @@ impl Parser {
     }
 
     fn advance(&mut self) -> Token {
-        let (token, line) = match self.tokens.get(self.position) {
-            Some((t, l)) => (t.clone(), *l),
-            None => (Token::Eof, self.current_line),
+        let (token, span) = match self.tokens.get(self.position) {
+            Some((t, span)) => (t.clone(), *span),
+            None => (Token::Eof, self.current_span),
         };
-        self.current_line = line;
+        self.current_span = span;
+        self.note_name(&token, span);
         if !self.is_at_end() {
             self.position += 1;
         }
@@ -990,11 +1039,11 @@ impl Parser {
         self.tokens.get(position).map(|(t, _)| t)
     }
 
-    fn peek_line(&self) -> usize {
+    fn peek_span(&self) -> Span {
         self.tokens
             .get(self.position)
-            .map(|(_, l)| *l)
-            .unwrap_or(self.current_line)
+            .map(|(_, span)| *span)
+            .unwrap_or(self.current_span)
     }
 
     fn is_at_end(&self) -> bool {
@@ -1008,7 +1057,7 @@ mod tests {
     use crate::lexer::Lexer;
 
     fn s(stmt: Statement) -> Stmt {
-        Stmt { inner: stmt, line: 0 }
+        Stmt::new(stmt)
     }
 
     fn parse(input: &str) -> Program {
@@ -1575,5 +1624,77 @@ mod tests {
                 }],
             }))]
         );
+    }
+
+    fn parse_errors(input: &str) -> Vec<String> {
+        let tokens = Lexer::new(input).tokenize().unwrap();
+        Parser::new(tokens)
+            .parse_program_all()
+            .unwrap_err()
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
+    #[test]
+    fn parse_program_all_reports_one_error_per_broken_statement() {
+        let errors = parse_errors("def a as (1)\ndef ok as integer(1)\ndef b as (2)\n");
+        assert_eq!(
+            errors,
+            vec![
+                "parser error: expected type, found '(' at line 1",
+                "parser error: expected type, found '(' at line 3",
+            ]
+        );
+    }
+
+    #[test]
+    fn recovery_skips_whole_blocks_chains_and_else_branches() {
+        // The broken statements span several lines; their continuation lines
+        // must not be reported as errors of their own.
+        let errors = parse_errors(
+            "if x > 0 (\n  def a as (1)\n)\nelse (\n  print(x)\n)\n\
+             def m as mock(GET, \"https://x.com\")\n  .reply(200 200)\n  .then_reply(500)\n\
+             def c as (3)\n",
+        );
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(errors[0].contains("at line 2"), "{errors:?}");
+        assert!(errors[2].contains("at line 10"), "{errors:?}");
+    }
+
+    #[test]
+    fn an_unclosed_bracket_is_a_single_error() {
+        let errors = parse_errors("def d as integer(\nprint(1)\ndef e as (2)\n");
+        assert_eq!(errors.len(), 1, "{errors:?}");
+    }
+
+    #[test]
+    fn statements_know_their_span_and_the_names_they_mention() {
+        let program = parse("def total as integer(\n  price * qty\n)\nprint(\"{{total}}\")");
+        let def = &program.statements[0];
+        assert_eq!(def.span, Span::new(1, 1, 21), "a multi-line statement spans its first line");
+        assert_eq!(def.span_of("price"), Some(Span::new(2, 3, 5)));
+        assert_eq!(def.span_of("qty"), Some(Span::new(2, 11, 3)));
+        let print = &program.statements[1];
+        assert_eq!(print.span_of("total"), Some(Span::new(4, 10, 5)), "names inside {{...}} count");
+        assert_eq!(print.span_of("price"), None, "names belong to their own statement");
+    }
+
+    #[test]
+    fn nested_statements_keep_their_own_names() {
+        let program = parse("if ok (\n  print(inner)\n)");
+        let if_stmt = &program.statements[0];
+        assert!(if_stmt.span_of("ok").is_some());
+        assert_eq!(if_stmt.span_of("inner"), None);
+        let Statement::IfStatement(if_statement) = &if_stmt.inner else { panic!() };
+        assert_eq!(if_statement.then_body[0].span_of("inner"), Some(Span::new(2, 9, 5)));
+    }
+
+    #[test]
+    fn syntax_errors_point_at_the_unexpected_token() {
+        let tokens = Lexer::new("def a as integer(1)\ndef b as (2)").tokenize().unwrap();
+        let error = Parser::new(tokens).parse_program().unwrap_err();
+        assert_eq!(error.message(), "expected type, found '('");
+        assert_eq!(error.report().unwrap().span, Some(Span::new(2, 10, 1)));
     }
 }

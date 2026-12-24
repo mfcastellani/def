@@ -13,7 +13,7 @@ use crate::value::{MockCondition, MockValue};
 
 pub fn serve(file: &str, port: u16) -> DefResult<()> {
     let source = fs::read_to_string(file)
-        .map_err(|e| DefError::Runtime(format!("failed to read '{file}': {e}")))?;
+        .map_err(|e| DefError::runtime(format!("failed to read '{file}': {e}")))?;
 
     let tokens = Lexer::new(&source).tokenize().map_err(|e| e.in_file(file))?;
     let program = DefParser::new(tokens).parse_program().map_err(|e| e.in_file(file))?;
@@ -45,7 +45,7 @@ pub fn serve(file: &str, port: u16) -> DefResult<()> {
 
     let addr = format!("0.0.0.0:{port}");
     let server = tiny_http::Server::http(&addr)
-        .map_err(|e| DefError::Runtime(format!("failed to start server on {addr}: {e}")))?;
+        .map_err(|e| DefError::runtime(format!("failed to start server on {addr}: {e}")))?;
 
     println!("Listening on {addr} — press Ctrl+C to stop");
     println!();
@@ -65,11 +65,12 @@ pub fn serve(file: &str, port: u16) -> DefResult<()> {
 fn validate_mocks(mocks: &[(String, MockValue)]) -> DefResult<()> {
     for (name, mock) in mocks {
         if !mock.configured {
-            return Err(DefError::Runtime(format!(
-                "mock '{name}' ({} {}) has no configured response — add .reply() or .fail()",
+            return Err(DefError::runtime(format!(
+                "mock '{name}' ({} {}) has no configured response",
                 mock.method.to_ascii_uppercase(),
                 extract_path(&mock.url),
-            )));
+            ))
+            .with_hint("add .reply() or .fail()"));
         }
     }
 
@@ -82,13 +83,15 @@ fn validate_mocks(mocks: &[(String, MockValue)]) -> DefResult<()> {
                 && first.url == mock.url
                 && first.conditions == mock.conditions
             {
-                return Err(DefError::Runtime(format!(
-                    "duplicate mock: '{first_name}' and '{name}' both answer {} {}{} — \
-                     give one of them a .when_query/.when_header/.when_body/.when_json condition",
+                return Err(DefError::runtime(format!(
+                    "duplicate mock: '{first_name}' and '{name}' both answer {} {}{}",
                     mock.method.to_ascii_uppercase(),
                     mock.url,
                     describe_conditions(&mock.conditions),
-                )));
+                ))
+                .with_hint(
+                    "give one of them a .when_query/.when_header/.when_body/.when_json condition",
+                ));
             }
         }
     }

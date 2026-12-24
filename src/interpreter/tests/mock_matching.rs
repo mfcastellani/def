@@ -136,17 +136,17 @@ assert(tries == 2)
 #[test]
 fn then_reply_requires_a_first_response_and_validates_arguments() {
     let error = interpret_error("def m as mock(GET, \"/x\").then_reply(200)", ".");
-    assert!(matches!(&error, DefError::Runtime(m) if m.contains("must come after .reply(...)")), "{error:?}");
+    assert!(matches!(&error, DefError::Runtime(m) if m.message.contains("must come after .reply(...)")), "{error:?}");
     let error = interpret_error("def m as mock(GET, \"/x\").reply(500).then_reply(\"ok\")", ".");
-    assert!(matches!(&error, DefError::Runtime(m) if m.contains("expects (status) or (status, body)")), "{error:?}");
+    assert!(matches!(&error, DefError::Runtime(m) if m.message.contains("expects (status) or (status, body)")), "{error:?}");
 }
 
 #[test]
 fn when_json_validates_path_and_value() {
     let error = interpret_error("def m as mock(POST, \"/x\").when_json(\"name\", \"Ana\")", ".");
-    assert!(matches!(&error, DefError::Runtime(m) if m.contains("invalid json path 'name'")), "{error:?}");
+    assert!(matches!(&error, DefError::Runtime(m) if m.message.contains("invalid json path 'name'")), "{error:?}");
     let error = interpret_error("def m as mock(POST, \"/x\").when_json(\"$.a\", array(1))", ".");
-    assert!(matches!(&error, DefError::Runtime(m) if m.contains("must be a string, integer, float, boolean, or null")), "{error:?}");
+    assert!(matches!(&error, DefError::Runtime(m) if m.message.contains("must be a string, integer, float, boolean, or null")), "{error:?}");
 }
 
 #[test]

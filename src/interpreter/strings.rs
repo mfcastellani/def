@@ -4,7 +4,7 @@
 //! positions count Unicode characters, not bytes, so `"São Paulo".len()` is 9
 //! and `"São"[1]` is `"ã"`.
 
-use crate::error::{DefError, DefResult};
+use crate::error::{DefError, DefResult, ErrorCode};
 use crate::value::Value;
 
 use super::values::describe_value;
@@ -67,7 +67,7 @@ pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefRe
         "replace" => {
             let [from, to] = string_args(&method, args)?;
             if from.is_empty() {
-                return Err(DefError::Runtime(
+                return Err(DefError::runtime(
                     "string.replace: the text to replace cannot be empty".to_string(),
                 ));
             }
@@ -89,7 +89,7 @@ pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefRe
             let count = match args.as_slice() {
                 [Value::Integer(count)] => *count,
                 [other] => {
-                    return Err(DefError::Runtime(format!(
+                    return Err(DefError::type_error(format!(
                         "string.repeat expects an integer count, got {}",
                         describe_value(other)
                     )))
@@ -97,13 +97,13 @@ pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefRe
                 _ => return Err(arg_count_error(&method, "1 argument", args.len())),
             };
             if count < 0 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "string.repeat count must be non-negative, got {count}"
                 )));
             }
             let total = (count as u128) * (s.chars().count() as u128);
             if total > MAX_REPEAT_LEN as u128 {
-                return Err(DefError::Runtime(format!(
+                return Err(DefError::runtime(format!(
                     "string.repeat would build {total} characters; the maximum is {MAX_REPEAT_LEN}"
                 )));
             }
@@ -112,14 +112,14 @@ pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefRe
         "to_integer" => {
             expect_no_args(&method, &args)?;
             s.trim().parse::<i64>().map(Value::Integer).map_err(|_| {
-                DefError::Runtime(format!("string.to_integer: {s:?} is not a valid integer"))
+                DefError::runtime(format!("string.to_integer: {s:?} is not a valid integer"))
             })
         }
         "to_float" => {
             expect_no_args(&method, &args)?;
             match s.trim().parse::<f64>() {
                 Ok(value) if value.is_finite() => Ok(Value::Float(value)),
-                _ => Err(DefError::Runtime(format!(
+                _ => Err(DefError::runtime(format!(
                     "string.to_float: {s:?} is not a valid number"
                 ))),
             }
@@ -127,19 +127,20 @@ pub(super) fn call_string_method(s: &str, name: &str, args: Vec<Value>) -> DefRe
         "from_env_var" => {
             let [var_name] = string_args("from_env_var", args)?;
             std::env::var(&var_name).map(Value::String).map_err(|_| {
-                DefError::Runtime(format!("environment variable '{var_name}' is not set"))
+                DefError::runtime(format!("environment variable '{var_name}' is not set"))
             })
         }
-        _ => Err(DefError::Runtime(format!(
+        _ => Err(DefError::runtime(format!(
             "undefined string method '{name}' on value {s:?}"
-        ))),
+        ))
+        .with_code(ErrorCode::UndefinedMethod).with_focus(name)),
     }
 }
 
 /// `s[index]`: the character at a zero-based position, as a one-character string.
 pub(super) fn string_index(s: &str, index: i64) -> DefResult<Value> {
     if index < 0 {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::runtime(format!(
             "string index must be non-negative, got {index}"
         )));
     }
@@ -147,7 +148,7 @@ pub(super) fn string_index(s: &str, index: i64) -> DefResult<Value> {
         .nth(index as usize)
         .map(|c| Value::String(c.to_string()))
         .ok_or_else(|| {
-            DefError::Runtime(format!(
+            DefError::runtime(format!(
                 "string index {index} is out of range for length {}",
                 s.chars().count()
             ))
@@ -162,7 +163,7 @@ fn substring(s: &str, args: Vec<Value>) -> DefResult<Value> {
         [Value::Integer(start)] => (*start, len),
         [Value::Integer(start), Value::Integer(end)] => (*start, *end),
         [_] | [_, _] => {
-            return Err(DefError::Runtime(
+            return Err(DefError::type_error(
                 "string.substring expects integer positions: substring(start) or substring(start, end)"
                     .to_string(),
             ))
@@ -170,7 +171,7 @@ fn substring(s: &str, args: Vec<Value>) -> DefResult<Value> {
         _ => return Err(arg_count_error("string.substring", "1 or 2 arguments", args.len())),
     };
     if start < 0 || end < 0 || start > end || end > len {
-        return Err(DefError::Runtime(format!(
+        return Err(DefError::runtime(format!(
             "string.substring({start}, {end}) is out of range for length {len} \
              (positions must satisfy 0 <= start <= end <= {len})"
         )));
@@ -195,7 +196,7 @@ fn string_args<const N: usize>(method: &str, args: Vec<Value>) -> DefResult<[Str
         .into_iter()
         .map(|arg| match arg {
             Value::String(s) => Ok(s),
-            other => Err(DefError::Runtime(format!(
+            other => Err(DefError::type_error(format!(
                 "{method} expects string arguments, got {}",
                 describe_value(&other)
             ))),
@@ -208,5 +209,5 @@ fn string_args<const N: usize>(method: &str, args: Vec<Value>) -> DefResult<[Str
 }
 
 fn arg_count_error(method: &str, expected: &str, got: usize) -> DefError {
-    DefError::Runtime(format!("{method} expects {expected}, got {got}"))
+    DefError::type_error(format!("{method} expects {expected}, got {got}"))
 }

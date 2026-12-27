@@ -52,7 +52,9 @@ pub fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
 fn main_loop(connection: Connection) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     // Only ever touched from this single loop thread — no lock needed.
-    let mut generations: HashMap<Uri, Arc<AtomicU64>> = HashMap::new();
+    // Keyed by the URI's text: `Uri` has interior mutability, so it is not a
+    // sound map key.
+    let mut generations: HashMap<String, Arc<AtomicU64>> = HashMap::new();
 
     for msg in &connection.receiver {
         match msg {
@@ -85,7 +87,7 @@ fn main_loop(connection: Connection) -> Result<(), Box<dyn std::error::Error + S
                 DidCloseTextDocument::METHOD => {
                     let params: DidCloseTextDocumentParams = serde_json::from_value(not.params)?;
                     let uri = params.text_document.uri;
-                    if let Some(generation) = generations.remove(&uri) {
+                    if let Some(generation) = generations.remove(uri.as_str()) {
                         generation.fetch_add(1, Ordering::SeqCst); // invalidate any in-flight check
                     }
                     diagnostics::publish(&connection.sender, uri, None, vec![]);
@@ -103,13 +105,13 @@ fn main_loop(connection: Connection) -> Result<(), Box<dyn std::error::Error + S
 /// coordinator thread. Called uniformly from didOpen and didChange.
 fn schedule_check(
     connection: &Connection,
-    generations: &mut HashMap<Uri, Arc<AtomicU64>>,
+    generations: &mut HashMap<String, Arc<AtomicU64>>,
     uri: Uri,
     version: i32,
     text: String,
 ) {
     let generation = generations
-        .entry(uri.clone())
+        .entry(uri.as_str().to_string())
         .or_insert_with(|| Arc::new(AtomicU64::new(0)))
         .clone();
     let my_generation = generation.fetch_add(1, Ordering::SeqCst) + 1;

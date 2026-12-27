@@ -45,6 +45,8 @@ pub(super) struct RequestContext<'a> {
     pub mock_calls: &'a mut MockCalls,
 }
 
+/// Short-lived: matched as soon as it is returned, so its size doesn't matter.
+#[allow(clippy::large_enum_variant)]
 pub(super) enum RequestMethodResult {
     Request,
     Value(Value),
@@ -147,7 +149,7 @@ pub(super) fn apply_request_method(
             let already_has_content_type = request
                 .headers
                 .iter()
-                .any(|(k, _)| k.to_ascii_lowercase() == "content-type");
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
 
             if !already_has_content_type {
                 let inferred = if path.ends_with(".jdef") {
@@ -1451,7 +1453,7 @@ pub(super) fn call_response_method(
                 .headers
                 .iter()
                 .find_map(|(name, value)| {
-                    (name.to_ascii_lowercase() == "content-type").then(|| value.clone())
+                    name.eq_ignore_ascii_case("content-type").then(|| value.clone())
                 })
                 .unwrap_or_default();
 

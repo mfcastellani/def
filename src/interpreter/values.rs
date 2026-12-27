@@ -180,8 +180,12 @@ pub(crate) fn undefined_identifier(name: &str) -> DefError {
     let error = DefError::runtime(format!("undefined identifier '{name}'"))
     .with_code(ErrorCode::UndefinedIdentifier)
         .with_focus(name);
+    // Not a `match` on string arms: the reference tests read those as method
+    // names (see src/reference.rs).
     if name == "nil" {
         error.with_hint("DefLang uses null")
+    } else if name == "return" {
+        error.with_hint("there is no 'return': a function returns the value of its last expression")
     } else {
         error
     }

@@ -58,6 +58,29 @@ pub enum ErrorCode {
 }
 
 impl ErrorCode {
+    /// Every code, in documentation order.
+    #[cfg(test)]
+    pub const ALL: [ErrorCode; 18] = [
+        ErrorCode::UnreadableFile,
+        ErrorCode::InvalidParam,
+        ErrorCode::UnexpectedCharacter,
+        ErrorCode::UnterminatedString,
+        ErrorCode::InvalidInterpolation,
+        ErrorCode::SyntaxError,
+        ErrorCode::UndefinedIdentifier,
+        ErrorCode::UndefinedVariable,
+        ErrorCode::UndefinedFunction,
+        ErrorCode::UndefinedImport,
+        ErrorCode::UndefinedMethod,
+        ErrorCode::TypeError,
+        ErrorCode::ConstAssignment,
+        ErrorCode::MissingParam,
+        ErrorCode::AssertionFailed,
+        ErrorCode::ExpectationFailed,
+        ErrorCode::RequestError,
+        ErrorCode::RuntimeError,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             ErrorCode::UnreadableFile => "unreadable-file",

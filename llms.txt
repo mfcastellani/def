@@ -1,0 +1,17 @@
+# DefLang
+
+> DefLang (`def`) is a small scripting language for testing HTTP APIs: typed variables, a fluent HTTP client, assertions, mocks, snapshots and template files. Scripts end in `.def` and run with `def run script.def`.
+
+DefLang is not like other languages in a few places (no `{ }` blocks, no `else if`, no `return`, variables are declared with a type), so read the reference before writing a script, and check each script with `def check script.def --format json`, which reports every error with its line, column, code and a hint for the fix.
+
+## Reference
+
+- [Language reference](docs/reference.md): the whole language on one page, also printed by `def help reference`
+- [CLI reference](docs/cli.md): `run`, `check` (including JSON output and error codes), `server`, `help`
+
+## Optional
+
+- [Language guide](docs/language.md): syntax, types, control flow and functions in depth
+- [Requests](docs/requests.md): HTTP client, responses, retries, snapshots
+- [Mocks](docs/mocks.md): intercepting requests and the mock server
+- [Examples](examples/): runnable scripts for every feature

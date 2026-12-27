@@ -161,4 +161,80 @@ mod tests {
         assert_eq!(report.diagnostics.len(), 1, "{:?}", report.diagnostics);
         assert_eq!(report.diagnostics[0].stage, Stage::DryRun);
     }
+
+    /// Spellings an assistant brings from other languages each get a hint with
+    /// the DefLang way, so one `def check` is enough to fix them.
+    #[test]
+    fn spellings_from_other_languages_get_a_hint() {
+        let cases = [
+            ("print('x')\n", "strings use double quotes"),
+            ("# note\n", "comments start with //"),
+            ("def x = 1\n", "def x as integer(1)"),
+            (
+                "def x as integer(1)\nif (x > 1) ( print(x) ) else if (x < 0) ( print(x) )\n",
+                "there is no 'else if'",
+            ),
+            ("def f as function() (\n  return\n)\nprint(f())\n", "there is no 'return'"),
+        ];
+        for (source, hint) in cases {
+            let report = check(source);
+            assert!(
+                report
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.hint.as_deref().is_some_and(|h| h.contains(hint))),
+                "{source:?} should hint {hint:?}, got {:?}",
+                report.diagnostics
+            );
+        }
+    }
+
+    /// `(` after a name in a header opens a call or the block, depending on
+    /// what follows its `)`. The asserts run in the dry run, so each script
+    /// must both parse and take the right branch.
+    #[test]
+    fn calls_and_blocks_in_headers_are_told_apart() {
+        let prelude = "def big as function(n as integer) (\n  n > 1\n)\n\
+                       def x as integer(5)\ndef one as integer(1)\n\
+                       def yes as boolean(true)\ndef hits as integer(0)\n";
+        let cases = [
+            // calls
+            ("if big(x) (\n  hits += 1\n)", 1),
+            ("if big(x)\n(\n  hits += 1\n)", 1),
+            ("if big(\n  x\n) (\n  hits += 1\n)", 1),
+            ("if (big(x)) (\n  hits += 1\n)", 1),
+            ("if big(x) == true (\n  hits += 1\n)", 1),
+            ("if yes and big(x) (\n  hits += 1\n)", 1),
+            ("if not big(x) (\n  hits += 1\n) else (\n  hits += 2\n)", 2),
+            ("if big(5) and big(x - one) ( hits += 1 )", 1),
+            ("if \"abc\".contains(concat(\"b\", \"c\")) ( hits += 1 )", 1),
+            ("for i in range(one..x) (\n  hits += 1\n)", 5),
+            ("while big(x) do (\n  x -= 1\n  hits += 1\n)", 4),
+            ("while big(x)\ndo (\n  x -= 1\n  hits += 1\n)", 4),
+            ("if match x ( 5 => big(x), _ => false ) ( hits += 1 )", 1),
+            // blocks
+            ("if yes ( hits += 1 )", 1),
+            ("if yes (\n  big(x)\n  hits += 1\n)\nhits += 1", 2),
+            ("if yes (\n  hits += 1\n)\n(hits)", 1),
+            ("if yes ( if yes ( hits += 1 ) )", 1),
+            ("def f as function() (\n  if yes ( 7 ) else ( 8 )\n)\nhits = f()", 7),
+        ];
+        for (body, hits) in cases {
+            let source = format!("{prelude}{body}\nassert(hits == {hits}, \"hits: {{{{hits}}}}\")\n");
+            let report = check(&source);
+            assert!(report.is_ok(), "{body:?}: {:?}", report.diagnostics);
+        }
+    }
+
+    #[test]
+    fn a_while_without_do_still_says_so() {
+        for source in ["def on as boolean(true)\nwhile on (\n  on = false\n)\n",
+                       "def f as function(n as integer) ( n > 1 )\ndef x as integer(1)\nwhile f(x) ( x += 1 )\n"] {
+            let report = check(source);
+            assert!(
+                report.diagnostics.iter().any(|d| d.message.contains("expected 'do'")),
+                "{:?}", report.diagnostics
+            );
+        }
+    }
 }

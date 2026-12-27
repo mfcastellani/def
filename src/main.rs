@@ -7,6 +7,7 @@ mod interpreter;
 mod lexer;
 mod lsp;
 mod parser;
+mod reference;
 mod resolver;
 mod server;
 mod value;
@@ -69,6 +70,9 @@ enum Command {
     Help {
         /// Topic to show details for (omit to list all topics)
         topic: Option<String>,
+        /// Print the whole language on one page (same as `def help reference`)
+        #[arg(long, conflicts_with = "topic")]
+        all: bool,
     },
     /// Start the DefLang language server (speaks LSP over stdio)
     Lsp,
@@ -102,7 +106,8 @@ fn main() {
                 process::exit(1);
             }
         }
-        Command::Help { topic } => match topic {
+        Command::Help { all: true, .. } => help::print_topic("reference"),
+        Command::Help { topic, all: false } => match topic {
             None => help::print_help(),
             Some(topic) => help::print_topic(&topic),
         },

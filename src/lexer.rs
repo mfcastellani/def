@@ -164,6 +164,8 @@ fn unexpected_character(ch: char, span: Span) -> DefError {
         '|' => Some("use 'or' for logical OR"),
         '!' => Some("use 'not' for negation, or '!=' for inequality"),
         ';' => Some("statements end at the end of the line; no ';' needed"),
+        '\'' => Some("strings use double quotes: \"text\""),
+        '#' => Some("comments start with //"),
         _ => None,
     };
     let error = DefError::lex(format!("unexpected character '{ch}'"))
@@ -720,7 +722,7 @@ fn process_multiline_string(raw: String) -> String {
     let content_indent = content_lines
         .iter()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| l.len() - l.trim_start_matches(|c: char| c == ' ' || c == '\t').len())
+        .map(|l| l.len() - l.trim_start_matches([' ', '\t']).len())
         .min()
         .unwrap_or(0);
     let strip = content_indent.min(closing_indent.max(content_indent));

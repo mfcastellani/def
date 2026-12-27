@@ -18,12 +18,12 @@ use crate::ast::{
 use crate::error::{DefError, DefResult, ErrorCode};
 
 /// Functions implemented by the interpreter itself.
-const BUILTIN_FUNCTIONS: &[&str] = &[
+pub(crate) const BUILTIN_FUNCTIONS: &[&str] = &[
     "assert", "delay", "print", "concat", "from_cmd_param", "range", "break", "next",
 ];
 
 /// Names available inside a `response.expect(...)` predicate.
-const EXPECT_FIELDS: &[&str] = &["status", "ok", "duration", "size", "body", "content_type"];
+pub(crate) const EXPECT_FIELDS: &[&str] = &["status", "ok", "duration", "size", "body", "content_type"];
 
 /// Member methods whose identifier arguments are names, not variables:
 /// `.type(JSON)`.

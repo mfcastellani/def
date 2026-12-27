@@ -40,9 +40,9 @@ fn from_cmd_param_integer_uses_default_when_missing() {
 fn from_cmd_param_float_parses_param() {
     let interp = interp_with_params(
         "def rate as float(from_cmd_param(\"rate\", 0.0))",
-        &[("rate", "3.14")],
+        &[("rate", "2.75")],
     );
-    assert_eq!(interp.variables.get("rate"), Some(&Value::Float(3.14)));
+    assert_eq!(interp.variables.get("rate"), Some(&Value::Float(2.75)));
 }
 
 #[test]

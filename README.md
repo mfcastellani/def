@@ -52,6 +52,7 @@ def check workflow.def        # dry-run check: every error, with hints
 def check workflow.def --format json   # same report as JSON
 def server mocks.def          # start a local mock server
 def help request              # built-in reference
+def help reference            # the whole language on one page (for AI assistants)
 ```
 
 Or run directly from a clone:
@@ -85,6 +86,7 @@ cargo run -- run examples/types/integer.def
 
 | Topic | Description |
 |---|---|
+| [Reference](docs/reference.md) | The whole language on one page: every method, builtin and error code (also `def help reference`) |
 | [Language](docs/language.md) | Syntax, variables, types, operators, if/else, match, loops, functions |
 | [Requests](docs/requests.md) | HTTP client, builder API, response methods, headers, body, retry, expect, inspect |
 | [Mocks](docs/mocks.md) | Intercept requests with pre-configured responses |
@@ -98,6 +100,14 @@ cargo run -- run examples/types/integer.def
 | [Text Files](docs/text_files.md) | Read, write, and append text files with `file(READ\|WRITE\|APPEND)` |
 
 The built-in `def help <topic>` command also covers everything above from the terminal.
+
+## Using DefLang with AI assistants
+
+DefLang is small enough to fit in an assistant's context whole, and its tools speak to programs as well as to people:
+
+1. **Teach it the language**: `def help reference` prints [docs/reference.md](docs/reference.md), the whole language on one page, including what DefLang spells differently from other languages. The [llms.txt](llms.txt) file points assistants that browse the repository to it.
+2. **Let it check its own work**: `def check script.def --format json` reports every error at once, offline, each with a stable code, the exact line and column, and a hint for the fix. The assistant fixes the script and checks again until `"ok": true`.
+3. **Run it**: `def run script.def`.
 
 ## Mock Server
 

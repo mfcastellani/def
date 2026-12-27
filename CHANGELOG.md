@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Added — the language on one page, for AI assistants
+
+- **`def help reference`** (also `def help --all`) prints [docs/reference.md](docs/reference.md): the grammar, every type, method, builtin, request/response call, template file and error code, with what DefLang spells differently from other languages, in one page meant for an AI assistant's context. Tests keep it in step with the interpreter: every `def` example in it must pass `def check`, and every method, builtin, `expect` field and error code must be documented in it.
+- **`llms.txt`** at the repository root, pointing assistants to the reference.
+- **More hints for other languages' habits**: `'single quotes'` (strings use double quotes), `# comments` (use `//`), `def x = 1` (declare with a type: `def x as integer(1)`), `else if` (nest an `if` in the `else`), and `return` (a function returns its last expression).
+
+### Fixed
+
+- **Function calls with variables in `if`, `for` and `while` headers**: `if is_valid(x) ( ... )`, `for i in range(a..b) ( ... )` and `while f(x) do ( ... )` were syntax errors, because `(x)` was read as the block. Blocks right after a name can now also start with a literal (`if ready ( "yes" ) else ( "no" )`) or follow a module variable (`if api.debug ( ... )`).
+
+## 0.20.0
+
 ### Added — errors that point at the exact place, with a code and a fix
 
 - **Every error shows where it is.** `def check`, `def run` and `def server` print each error with its position as `file:line:column`, the source line, and `^` under the exact text it is about: the unknown name, the method, the unexpected character. Colors are used on a terminal (`NO_COLOR` turns them off).

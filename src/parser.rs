@@ -207,6 +207,10 @@ impl Parser {
 
     fn parse_def_statement(&mut self) -> DefResult<Statement> {
         let name = self.consume_identifier("expected identifier after 'def'")?;
+        if self.check(&Token::Equal) {
+            return Err(self.error_at_peek(format!("expected 'as' after '{name}', found '='"))
+                .with_hint(format!("variables are declared with a type: def {name} as integer(1)")));
+        }
         self.consume(&Token::As, "expected 'as' after identifier")?;
 
         if self.matches(&Token::Function) {
@@ -353,6 +357,10 @@ impl Parser {
         let mut else_body = Vec::new();
         if self.matches(&Token::Else) {
             self.skip_newlines();
+            if self.check(&Token::If) {
+                return Err(self.error_at_peek("expected '(' before else body, found 'if'".into())
+                    .with_hint("there is no 'else if': nest it, else ( if cond ( ... ) )"));
+            }
             self.consume(&Token::LeftParen, "expected '(' before else body")?;
             else_body = self.parse_statement_block_until_right_paren("else body")?;
         }
@@ -445,6 +453,16 @@ impl Parser {
         let expression = self.parse_expression();
         self.parsing_block_header = was_parsing_block_header;
         expression
+    }
+
+    /// Runs `parse` on something enclosed in brackets. No block can start in
+    /// there, even when the brackets are part of an `if`/`for`/`while` header.
+    fn inside_brackets<T>(&mut self, parse: impl FnOnce(&mut Self) -> DefResult<T>) -> DefResult<T> {
+        let was_parsing_block_header = self.parsing_block_header;
+        self.parsing_block_header = false;
+        let result = parse(self);
+        self.parsing_block_header = was_parsing_block_header;
+        result
     }
 
     fn parse_type(&mut self) -> DefResult<Type> {
@@ -734,7 +752,7 @@ impl Parser {
             Token::Identifier(name) => {
                 if self.check(&Token::LeftParen)
                     && !(self.parsing_match_value && self.left_paren_starts_match_arms())
-                    && !(self.parsing_block_header && self.left_paren_starts_statement_block())
+                    && !self.left_paren_starts_block(false)
                 {
                     self.advance();
                     let args = self.parse_call_arguments()?;
@@ -744,7 +762,7 @@ impl Parser {
                 }
             }
             Token::LeftParen => {
-                let expression = self.parse_expression()?;
+                let expression = self.inside_brackets(Self::parse_expression)?;
                 self.consume(&Token::RightParen, "expected ')' after expression")?;
                 expression
             }
@@ -762,7 +780,7 @@ impl Parser {
             self.skip_newlines();
             if self.matches(&Token::Dot) {
                 let member = self.consume_member_name()?;
-                expression = if self.matches(&Token::LeftParen) {
+                expression = if !self.left_paren_starts_block(true) && self.matches(&Token::LeftParen) {
                     let args = self.parse_call_arguments()?;
                     Expression::MemberFunctionCall {
                         object: Box::new(expression),
@@ -779,7 +797,7 @@ impl Parser {
             }
 
             if self.matches(&Token::LeftBracket) {
-                let index = self.parse_expression()?;
+                let index = self.inside_brackets(Self::parse_expression)?;
                 self.consume(&Token::RightBracket, "expected ']' after index expression")?;
                 expression = Expression::Index {
                     object: Box::new(expression),
@@ -800,6 +818,10 @@ impl Parser {
     }
 
     fn parse_expression_list_until_right_paren(&mut self) -> DefResult<Vec<Expression>> {
+        self.inside_brackets(Self::parse_expression_list)
+    }
+
+    fn parse_expression_list(&mut self) -> DefResult<Vec<Expression>> {
         let mut args = Vec::new();
         self.skip_newlines();
 
@@ -860,7 +882,7 @@ impl Parser {
         while !self.check(&Token::RightParen) && !self.is_at_end() {
             let pattern = self.parse_match_pattern()?;
             self.consume(&Token::FatArrow, "expected '=>' after match pattern")?;
-            let expression = self.parse_expression()?;
+            let expression = self.inside_brackets(Self::parse_expression)?;
             arms.push(MatchArm {
                 pattern,
                 expression,
@@ -911,29 +933,90 @@ impl Parser {
         matches!(self.token_at(position), Some(Token::FatArrow))
     }
 
-    fn left_paren_starts_statement_block(&self) -> bool {
-        if !self.check(&Token::LeftParen) {
+    /// In an `if`/`for`/`while` header, a `(` after a name (`if ready (`) or
+    /// a member (`if api.debug (`) can open the block or a call's arguments.
+    /// What follows the matching `)` tells: a header still needs its block,
+    /// so it is a call when the header goes on (`f(x) (`, `f(x) == 1`,
+    /// `f(x) do`).
+    fn left_paren_starts_block(&self, after_member: bool) -> bool {
+        if !self.parsing_block_header || !self.check(&Token::LeftParen) {
             return false;
         }
 
-        let mut position = self.position + 1;
+        let first = self.position + 1;
+        if matches!(self.token_at(first), Some(Token::RightParen)) {
+            return false;
+        }
+
+        let mut depth = 1usize;
+        let mut close = first;
+        loop {
+            match self.token_at(close) {
+                Some(Token::LeftParen | Token::LeftBracket) => depth += 1,
+                Some(Token::RightParen | Token::RightBracket) => depth -= 1,
+                // Unclosed: an error either way, reported as an unclosed block.
+                None | Some(Token::Eof) => return true,
+                _ => {}
+            }
+            if depth == 0 {
+                break;
+            }
+            close += 1;
+        }
+
+        let mut next = close + 1;
+        while matches!(self.token_at(next), Some(Token::Newline)) {
+            next += 1;
+        }
+        let same_line = next == close + 1;
+
+        let header_goes_on = match self.token_at(next) {
+            Some(Token::Do | Token::Dot | Token::LeftBracket) => true,
+            // On a later line, `(` is the block of `if f(x)`, or a statement
+            // after the block of `if ready`. Arguments of a plain call that
+            // span lines look like a block, unless they start with a literal.
+            Some(Token::LeftParen) => {
+                same_line
+                    || after_member
+                    || !self.tokens[first..close].iter().any(|(t, _)| *t == Token::Newline)
+                    || self.first_token_is_literal(first)
+            }
+            Some(
+                Token::EqualEqual
+                | Token::BangEqual
+                | Token::Less
+                | Token::LessEqual
+                | Token::Greater
+                | Token::GreaterEqual
+                | Token::Plus
+                | Token::Minus
+                | Token::Star
+                | Token::Slash
+                | Token::Percent
+                | Token::And
+                | Token::Or
+                | Token::DotDot,
+            ) => same_line,
+            _ => false,
+        };
+        !header_goes_on
+    }
+
+    /// Whether the first token from `position` on, past line breaks, is a literal.
+    fn first_token_is_literal(&self, mut position: usize) -> bool {
         while matches!(self.token_at(position), Some(Token::Newline)) {
             position += 1;
         }
-
         matches!(
             self.token_at(position),
-            Some(Token::Def)
-                | Some(Token::For)
-                | Some(Token::While)
-                | Some(Token::If)
-                | Some(Token::Identifier(_))
-                | Some(Token::TypeArray)
-                | Some(Token::TypeTuple)
-                | Some(Token::TypeRequest)
-                | Some(Token::TypeMock)
-                | Some(Token::TypeFile)
-                | Some(Token::Match)
+            Some(
+                Token::Integer(_)
+                    | Token::Float(_)
+                    | Token::String(_)
+                    | Token::Template(_)
+                    | Token::Boolean(_)
+                    | Token::Null
+            )
         )
     }
 

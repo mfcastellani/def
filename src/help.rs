@@ -32,6 +32,7 @@ pub fn print_help() {
     text("  --help      Show this help message");
     println!();
     text("Topics:");
+    text("  reference      The whole language on one page, for AI assistants and quick lookup");
     text("  array          Ordered collection of values with indexed access and iteration");
     text("  const          Immutable variable bindings — prevent reassignment after definition");
     text("  range          Generate an array of consecutive integers with range(start..end)");
@@ -82,6 +83,7 @@ pub fn print_help() {
 pub fn print_topic(topic: &str) {
     match topic {
         "about" => print_about(),
+        "reference" | "all" | "llm" => print!("{}", crate::reference::TEXT),
         "array" => print_array(),
         "const" => print_const(),
         "range" => print_range(),

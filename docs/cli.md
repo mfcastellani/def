@@ -234,4 +234,15 @@ def help loops
 def help mocks
 ```
 
-Available topics: `array`, `assert`, `body`, `check`, `conditionals`, `datetime`, `delay`, `envvars`, `expect`, `float`, `function`, `headers`, `imported`, `inspect`, `integer`, `json`, `loops`, `match`, `mock`, `params`, `query_string`, `request`, `response`, `retry`, `string`, `tuple`.
+Available topics: `array`, `assert`, `body`, `check`, `conditionals`, `datetime`, `delay`, `envvars`, `expect`, `float`, `function`, `headers`, `imported`, `inspect`, `integer`, `json`, `loops`, `match`, `mock`, `params`, `query_string`, `reference`, `request`, `response`, `retry`, `string`, `tuple`.
+
+### The whole language on one page
+
+```bash
+def help reference
+def help --all        # the same
+```
+
+Prints [docs/reference.md](reference.md): the grammar, every type, method, builtin, request and response call, template file, error code, and the things DefLang does differently from other languages (`else if`, `return`, `{ }` blocks, `def x = 1`, …), in about 22 KB of text. It is written for AI assistants: put it in the assistant's context and it can write DefLang without guessing. `def help all` and `def help llm` are aliases.
+
+The reference is tested with the binary: every ```` ```def ```` example in it must pass `def check`, and every method, builtin function, `expect` field and error code the interpreter knows must appear in it, so it can't fall behind the language.

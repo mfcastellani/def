@@ -3,6 +3,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{BufRead, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
+    rc::Rc,
 };
 
 use crate::ast::{
@@ -13,6 +14,7 @@ use crate::ast::{
 use crate::error::{DefError, DefResult, ErrorCode};
 use crate::lexer::Lexer;
 use crate::parser::Parser;
+use crate::session::Session;
 use crate::value::{FileMode, FileValue, MockValue, ResponseValue, Value};
 
 mod collections;
@@ -30,11 +32,11 @@ use collections::{
     call_array_method, call_array_push_on_global_variable, call_array_push_on_scoped_variable,
     call_tuple_method, get_array_index,
 };
-use files::FileState;
+use files::{FileState, Files};
 use datetime::{call_datetime_method, is_datetime_setter};
 use functions::request_value_from_initializer;
 use http::{
-    apply_request_method, apply_response_xml_ns, call_response_method, new_request_value,
+    apply_request_method, apply_response_xml_ns, call_response_method_in, new_request_value,
     RequestContext, RequestMethodResult,
 };
 use mock::{call_mock_method, next_mock_id};
@@ -46,6 +48,11 @@ use values::{
     evaluate_numeric_binary, evaluate_numeric_comparison, evaluate_unary, is_valid_tuple_value,
     describe_value, pattern_matches, printable_value, values_equal,
 };
+
+/// The default name of the snapshot for a request, also a good file name for it.
+pub(crate) fn snapshot_name(method: &str, url: &str) -> String {
+    snapshots::default_name(method, url, &[])
+}
 
 pub(crate) use values::{literal_value, resolve_import_path, undefined_identifier};
 
@@ -85,6 +92,8 @@ pub struct Interpreter {
     mock_calls: MockCalls,
     /// `def run --update-snapshots`.
     update_snapshots: bool,
+    /// Shared with imported modules.
+    session: Rc<Session>,
 }
 
 impl Default for Interpreter {
@@ -103,6 +112,7 @@ impl Default for Interpreter {
             dry_run_errors: Vec::new(),
             mock_calls: MockCalls::new(),
             update_snapshots: false,
+            session: Rc::default(),
         }
     }
 }
@@ -134,6 +144,11 @@ impl Interpreter {
     /// re-record, and `assert_snapshot()` saves the response instead of comparing.
     pub fn with_update_snapshots(mut self, update: bool) -> Self {
         self.update_snapshots = update;
+        self
+    }
+
+    pub fn with_session(mut self, session: Rc<Session>) -> Self {
+        self.session = session;
         self
     }
 
@@ -501,13 +516,22 @@ impl Interpreter {
         scopes: &mut ScopeStack,
         propagate_unknown: bool,
     ) -> DefResult<Value> {
-        match self.execute_statement(&stmt.inner, scopes) {
+        let start = self.session.assertion_count();
+        let result = self.execute_statement(&stmt.inner, scopes);
+        let failed_assertion = self.session.finish_statement(start, stmt, &self.source_file);
+        match result {
             Err(DefError::DryRunUnknown(what)) if self.dry_run && !propagate_unknown => {
                 self.forget_statement_effects(&stmt.inner, scopes);
                 self.dry_run_skipped.push(what);
                 Ok(Value::Null)
             }
-            Err(error) => Err(self.locate(error, stmt)),
+            Err(error) => {
+                let error = match failed_assertion {
+                    Some(span) => error.at(span),
+                    None => error,
+                };
+                Err(self.locate(error, stmt))
+            }
             ok => ok,
         }
     }
@@ -565,6 +589,7 @@ impl Interpreter {
 
     fn define_import(&mut self, import: &ImportDefinition) -> DefResult<()> {
         let path = resolve_import_path(&self.base_dir, &import.path);
+        self.session.permissions.check_read(&path)?;
         let path_str = path.to_string_lossy().into_owned();
         let source = fs::read_to_string(&path).map_err(|error| {
             DefError::runtime(format!("failed to import '{}': {error}", path.display()))
@@ -584,6 +609,7 @@ impl Interpreter {
             .with_source_file(path_str)
             .with_dry_run(self.dry_run)
             .with_update_snapshots(self.update_snapshots)
+            .with_session(self.session.clone())
             .with_params(self.params.clone());
         module.interpret(&program)?;
 
@@ -598,6 +624,7 @@ impl Interpreter {
             self.base_dir.join(&load.path)
         };
 
+        self.session.permissions.check_read(&path)?;
         let content = fs::read_to_string(&path).map_err(|error| {
             DefError::runtime(format!(
                 "failed to read env file '{}': {error}",
@@ -625,6 +652,7 @@ impl Interpreter {
                 );
             } else {
                 std::env::set_var(var_name, var_value);
+                self.session.note_env_from_file(var_name);
             }
         }
 
@@ -884,12 +912,15 @@ impl Interpreter {
 
         if !passed {
             let predicate = format_predicate(&args[0]);
-            return Err(DefError::runtime(format!(
+            let message = format!(
                 "expect({predicate}) failed: status={status}, ok={ok}, duration={duration}ms"
-            ))
+            );
+            self.session.record_assertion("expect", Some(message.clone()));
+            return Err(DefError::runtime(message)
             .with_code(ErrorCode::ExpectationFailed).with_focus("expect"));
         }
 
+        self.session.record_assertion("expect", None);
         Ok(object)
     }
 
@@ -1004,15 +1035,44 @@ impl Interpreter {
                 self.call_request_method(object, name, values)
             }
             Value::Response(response) => {
-                call_response_method(response, name, values, &self.base_dir, self.update_snapshots)
+                // A response `def check` doesn't have can't be asserted on, and
+                // recording a snapshot isn't an assertion.
+                let asserts = name == "assert_snapshot" && !response.stub && !self.update_snapshots;
+                let result = call_response_method_in(
+                    response,
+                    name,
+                    values,
+                    &self.base_dir,
+                    self.update_snapshots,
+                    &self.session,
+                );
+                if asserts {
+                    match &result {
+                        Ok(_) => self.session.record_assertion("assert_snapshot", None),
+                        // A malformed call never got to compare anything.
+                        Err(e) if e.report().is_some_and(|r| r.code == ErrorCode::TypeError) => {}
+                        Err(e) => {
+                            self.session.record_assertion("assert_snapshot", Some(e.message()))
+                        }
+                    }
+                }
+                result
             }
             Value::Array(items) => call_array_method(items, name, values),
             Value::Tuple { key, value } => call_tuple_method(key, *value, name, values),
             Value::DateTime(value) => call_datetime_method(value, name, values),
-            Value::String(s) => call_string_method(&s, name, values),
-            Value::Integer(n) => call_integer_method(n, name, values),
-            Value::Float(f) => call_float_method(f, name, values),
-            Value::Mock(mock) => call_mock_method(mock, name, values, &self.base_dir),
+            Value::String(s) => {
+                if let ("from_env_var", [Value::String(variable)]) = (name, values.as_slice()) {
+                    self.session.check_env(variable)?;
+                }
+                call_string_method(&s, name, values)
+            }
+            Value::Integer(n) => call_integer_method(n, name, values, &self.session),
+            Value::Float(f) => call_float_method(f, name, values, &self.session),
+            Value::Mock(mock) => {
+                let files = Files { base_dir: &self.base_dir, session: &self.session };
+                call_mock_method(mock, name, values, files)
+            },
             Value::File(file_val) => {
                 if name == "path" {
                     if values.len() != 1 {
@@ -1065,6 +1125,7 @@ impl Interpreter {
                     dry_run: self.dry_run,
                     update_snapshots: self.update_snapshots,
                     mock_calls: &mut self.mock_calls,
+                    session: &self.session,
                 };
                 let result = apply_request_method(request, name, args, &mut ctx)?;
                 Ok(match result {
@@ -1079,6 +1140,7 @@ impl Interpreter {
                     dry_run: self.dry_run,
                     update_snapshots: self.update_snapshots,
                     mock_calls: &mut self.mock_calls,
+                    session: &self.session,
                 };
                 let result = apply_request_method(&mut request, name, args, &mut ctx)?;
                 Ok(match result {
@@ -1176,6 +1238,12 @@ impl Interpreter {
                 } else {
                     self.base_dir.join(path_str)
                 };
+                match fv.mode {
+                    FileMode::Read => self.session.permissions.check_read(&full_path)?,
+                    FileMode::Write | FileMode::Append => {
+                        self.session.permissions.check_write(&full_path)?
+                    }
+                }
                 let state = if self.dry_run && matches!(fv.mode, FileMode::Write | FileMode::Append)
                 {
                     FileState::DryRunStub

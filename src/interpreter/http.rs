@@ -1,6 +1,7 @@
 use std::{
-    fs,
+    net::ToSocketAddrs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
@@ -9,8 +10,11 @@ use regex::Regex;
 use scraper::{Html, Selector};
 
 use crate::error::{DefError, DefResult, ErrorCode};
+use crate::permissions;
+use crate::session::Session;
 use crate::value::{BackoffStrategy, RequestValue, ResponseValue, Value};
 
+use super::files::Files;
 use super::mock_match::{next_mock_step, select_mock, MockCalls, MockRequest};
 use super::snapshots;
 use super::values::describe_value;
@@ -23,6 +27,7 @@ pub(super) fn new_request_value(method: &str) -> Value {
         headers: Vec::new(),
         query_strings: Vec::new(),
         body: None,
+        form: None,
         vars: Vec::new(),
         retries: 0,
         backoff: BackoffStrategy::None,
@@ -43,6 +48,7 @@ pub(super) struct RequestContext<'a> {
     /// `def run --update-snapshots`: re-record instead of replaying/asserting.
     pub update_snapshots: bool,
     pub mock_calls: &'a mut MockCalls,
+    pub session: &'a Session,
 }
 
 /// Short-lived: matched as soon as it is returned, so its size doesn't matter.
@@ -58,7 +64,7 @@ pub(super) fn apply_request_method(
     args: Vec<Value>,
     ctx: &mut RequestContext,
 ) -> DefResult<RequestMethodResult> {
-    let base_dir = ctx.base_dir;
+    let files = Files { base_dir: ctx.base_dir, session: ctx.session };
     match name {
         "path" => {
             if args.len() != 1 {
@@ -96,7 +102,7 @@ pub(super) fn apply_request_method(
                 ));
             };
 
-            for (name, value) in read_headers_file("request.headers_from", base_dir, path)? {
+            for (name, value) in read_headers_file("request.headers_from", files, path)? {
                 let value = render_template(&value, &request.vars);
                 set_request_header(&mut request.headers, &name, &value)?;
             }
@@ -122,7 +128,7 @@ pub(super) fn apply_request_method(
                 ));
             };
 
-            for (name, value) in read_query_string_file(base_dir, path)? {
+            for (name, value) in read_query_string_file(files, path)? {
                 let value = render_template(&value, &request.vars);
                 set_request_query_string(&mut request.query_strings, &name, &value)?;
             }
@@ -143,8 +149,9 @@ pub(super) fn apply_request_method(
                 ));
             };
 
-            let raw = read_body_file("request.body_from", base_dir, path)?;
+            let raw = read_body_file("request.body_from", files, path)?;
             request.body = Some(render_template(&raw, &request.vars));
+            request.form = None;
 
             let already_has_content_type = request
                 .headers
@@ -181,18 +188,8 @@ pub(super) fn apply_request_method(
                 ));
             };
 
-            let fields = read_form_file(base_dir, path)?;
-            let encoded: String = fields
-                .iter()
-                .map(|(k, v)| {
-                    let k = render_template(k, &request.vars);
-                    let v = render_template(v, &request.vars);
-                    format!("{}={}", url_encode(&k), url_encode(&v))
-                })
-                .collect::<Vec<_>>()
-                .join("&");
-
-            request.body = Some(encoded);
+            request.form = Some(read_form_file(files, path)?);
+            apply_request_vars_to_form(request);
             set_request_header(
                 &mut request.headers,
                 "Content-Type",
@@ -235,6 +232,7 @@ pub(super) fn apply_request_method(
             apply_request_vars_to_headers(&mut request.headers, &request.vars);
             apply_request_vars_to_query_strings(&mut request.query_strings, &request.vars);
             apply_request_vars_to_body(&mut request.body, &request.vars);
+            apply_request_vars_to_form(request);
             Ok(RequestMethodResult::Request)
         }
         "retries" => {
@@ -309,29 +307,29 @@ pub(super) fn apply_request_method(
                 )));
             }
             let url = request.path.as_deref().unwrap_or("(not set)");
-            println!("[inspect] {} {url}", request.method);
+            ctx.session.print(&format!("[inspect] {} {url}", request.method));
             if !request.headers.is_empty() {
-                println!("  headers:");
+                ctx.session.print("  headers:");
                 for (k, v) in &request.headers {
-                    println!("    {k}: {v}");
+                    ctx.session.print(&format!("    {k}: {v}"));
                 }
             }
             if !request.query_strings.is_empty() {
-                println!("  query:");
+                ctx.session.print("  query:");
                 for (k, v) in &request.query_strings {
-                    println!("    {k}: {v}");
+                    ctx.session.print(&format!("    {k}: {v}"));
                 }
             }
             if let Some(ref body) = request.body {
-                println!("  body:");
+                ctx.session.print("  body:");
                 for line in body.lines() {
-                    println!("    {line}");
+                    ctx.session.print(&format!("    {line}"));
                 }
             }
             if !request.vars.is_empty() {
-                println!("  vars:");
+                ctx.session.print("  vars:");
                 for (k, v) in &request.vars {
-                    println!("    {k}: {v}");
+                    ctx.session.print(&format!("    {k}: {v}"));
                 }
             }
             if request.retries > 0 {
@@ -341,12 +339,12 @@ pub(super) fn apply_request_method(
                     BackoffStrategy::Linear(ms) => format!("linear_backoff({ms}ms)"),
                     BackoffStrategy::Exponential(ms) => format!("exponential_backoff({ms}ms)"),
                 };
-                println!("  retries: {} ({backoff_str})", request.retries);
+                ctx.session.print(&format!("  retries: {} ({backoff_str})", request.retries));
             }
             if let Some(ms) = request.timeout_ms {
                 match &request.timeout_message {
-                    Some(msg) => println!("  timeout: {ms}ms (\"{msg}\")"),
-                    None => println!("  timeout: {ms}ms"),
+                    Some(msg) => ctx.session.print(&format!("  timeout: {ms}ms (\"{msg}\")")),
+                    None => ctx.session.print(&format!("  timeout: {ms}ms")),
                 }
             }
             Ok(RequestMethodResult::Request)
@@ -398,10 +396,17 @@ pub(super) fn apply_request_method(
             }
 
             let snapshot_name = snapshot_name_for(request)?;
-            let snapshots_dir = base_dir.join("snapshots");
+            let snapshots_dir = ctx.base_dir.join("snapshots");
+            let recorded = snapshots::exists(&snapshots_dir, &snapshot_name);
+            let records = (request.snapshot || request.mock_with_snapshot)
+                && (!recorded || ctx.update_snapshots);
+            if records {
+                // Before the request is sent, not after.
+                snapshots::check_write(ctx.session, &snapshots_dir, &snapshot_name)?;
+            }
 
             if ctx.dry_run {
-                let mut response = dry_run_response(request, &snapshots_dir, &snapshot_name, ctx.mock_calls)?;
+                let mut response = dry_run_response(request, &snapshots_dir, &snapshot_name, ctx.mock_calls, ctx.session)?;
                 response.snapshot_name = Some(snapshot_name);
                 request.stub = response.stub;
                 request.status = Some(response.status);
@@ -409,11 +414,10 @@ pub(super) fn apply_request_method(
             }
 
             let path = request_path(request)?;
-            let recorded = snapshots::exists(&snapshots_dir, &snapshot_name);
 
             // mock_with_snapshot: replay the recording when there is one.
             if request.mock_with_snapshot && recorded && !ctx.update_snapshots {
-                let response = snapshots::read(&snapshots_dir, &snapshot_name, &request.method, &path)
+                let response = snapshots::read(ctx.session, &snapshots_dir, &snapshot_name, &request.method, &path)?
                     .ok_or_else(|| {
                         DefError::runtime(format!(
                             "snapshot '{}' is invalid: its .sdef file must contain a status code",
@@ -424,14 +428,13 @@ pub(super) fn apply_request_method(
                 return Ok(RequestMethodResult::Value(Value::Response(response)));
             }
 
-            let mut response = execute_http_request(request, ctx.mock_calls)?;
+            let mut response = execute_http_request(request, ctx.mock_calls, ctx.session)?;
             if let Value::Response(ref mut rv) = response {
                 rv.snapshot_name = Some(snapshot_name.clone());
-                let records = request.snapshot || request.mock_with_snapshot;
-                if records && (!recorded || ctx.update_snapshots) {
-                    snapshots::write(&snapshots_dir, &snapshot_name, rv)?;
+                if records {
+                    snapshots::write(ctx.session, &snapshots_dir, &snapshot_name, rv)?;
                     let verb = if recorded { "updated" } else { "saved" };
-                    println!("snapshot: {verb} snapshots/{snapshot_name}");
+                    ctx.session.print(&format!("snapshot: {verb} snapshots/{snapshot_name}"));
                 }
             }
             Ok(RequestMethodResult::Value(response))
@@ -582,6 +585,20 @@ fn apply_request_vars_to_body(body: &mut Option<String>, vars: &[(String, String
     }
 }
 
+/// Fills the fields of `.form_from(...)` and encodes them as the body.
+fn apply_request_vars_to_form(request: &mut RequestValue) {
+    let Some(form) = &mut request.form else {
+        return;
+    };
+    for (name, value) in form.iter_mut() {
+        *name = render_template(name, &request.vars);
+        *value = render_template(value, &request.vars);
+    }
+    let encoded: Vec<_> =
+        form.iter().map(|(name, value)| format!("{}={}", url_encode(name), url_encode(value))).collect();
+    request.body = Some(encoded.join("&"));
+}
+
 pub(super) fn render_template(value: &str, vars: &[(String, String)]) -> String {
     let mut rendered = value.to_string();
     for (name, replacement) in vars {
@@ -618,6 +635,14 @@ fn check_unresolved_vars(request: &RequestValue) -> DefResult<()> {
             .with_hint(format!("register it with with_var({placeholder})")));
         }
     }
+    for (field, value) in request.form.iter().flatten() {
+        if let Some(placeholder) = find_unresolved(field).or_else(|| find_unresolved(value)) {
+            return Err(DefError::runtime(format!(
+                "form field '{field}' contains unresolved template variable '{{{{{placeholder}}}}}'"
+            ))
+            .with_hint(format!("register it with with_var({placeholder})")));
+        }
+    }
     if let Some(body) = &request.body {
         if let Some(placeholder) = find_unresolved(body) {
             return Err(DefError::runtime(format!(
@@ -632,44 +657,21 @@ fn check_unresolved_vars(request: &RequestValue) -> DefResult<()> {
 /// `method` names the caller in errors (`request.headers_from`, `mock.headers_from`).
 pub(super) fn read_headers_file(
     method: &str,
-    base_dir: &Path,
+    files: Files,
     header_path: &str,
 ) -> DefResult<Vec<(String, String)>> {
-    let path = resolve_path(base_dir, header_path);
-    let source = fs::read_to_string(&path).map_err(|error| {
-        DefError::runtime(format!(
-            "{method} failed to read '{}': {error}",
-            path.display()
-        ))
-    })?;
-
-    parse_headers_source(&source, &path.display().to_string())
+    let (source, path) = files.read(method, header_path)?;
+    parse_headers_source(&source, &path)
 }
 
 /// `method` names the caller in errors (`request.body_from`, `mock.body_from`).
-pub(super) fn read_body_file(method: &str, base_dir: &Path, body_path: &str) -> DefResult<String> {
-    let path = resolve_path(base_dir, body_path);
-    fs::read_to_string(&path).map_err(|error| {
-        DefError::runtime(format!(
-            "{method} failed to read '{}': {error}",
-            path.display()
-        ))
-    })
+pub(super) fn read_body_file(method: &str, files: Files, body_path: &str) -> DefResult<String> {
+    Ok(files.read(method, body_path)?.0)
 }
 
-fn read_query_string_file(
-    base_dir: &Path,
-    query_string_path: &str,
-) -> DefResult<Vec<(String, String)>> {
-    let path = resolve_path(base_dir, query_string_path);
-    let source = fs::read_to_string(&path).map_err(|error| {
-        DefError::runtime(format!(
-            "request.query_string_from failed to read '{}': {error}",
-            path.display()
-        ))
-    })?;
-
-    parse_query_string_source(&source, &path.display().to_string())
+fn read_query_string_file(files: Files, query_string_path: &str) -> DefResult<Vec<(String, String)>> {
+    let (source, path) = files.read("request.query_string_from", query_string_path)?;
+    parse_query_string_source(&source, &path)
 }
 
 pub(super) fn parse_headers_source(source: &str, context: &str) -> DefResult<Vec<(String, String)>> {
@@ -744,15 +746,9 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-fn read_form_file(base_dir: &Path, form_path: &str) -> DefResult<Vec<(String, String)>> {
-    let path = resolve_path(base_dir, form_path);
-    let source = fs::read_to_string(&path).map_err(|e| {
-        DefError::runtime(format!(
-            "request.form_from failed to read '{}': {e}",
-            path.display()
-        ))
-    })?;
-    parse_form_source(&source, &path.display().to_string())
+fn read_form_file(files: Files, form_path: &str) -> DefResult<Vec<(String, String)>> {
+    let (source, path) = files.read("request.form_from", form_path)?;
+    parse_form_source(&source, &path)
 }
 
 fn parse_form_source(source: &str, context: &str) -> DefResult<Vec<(String, String)>> {
@@ -789,12 +785,16 @@ pub(super) fn resolve_path(base_dir: &Path, path: &str) -> PathBuf {
     }
 }
 
-fn execute_http_request(request: &mut RequestValue, mock_calls: &mut MockCalls) -> DefResult<Value> {
+fn execute_http_request(
+    request: &mut RequestValue,
+    mock_calls: &mut MockCalls,
+    session: &Session,
+) -> DefResult<Value> {
     let max_attempts = request.retries as usize + 1;
     let mut last_error = String::new();
 
     for attempt in 0..max_attempts {
-        match execute_http_request_once(request, mock_calls) {
+        match execute_http_request_once(request, mock_calls, session) {
             Ok(value) => {
                 if let Value::Response(ref r) = value {
                     request.status = Some(r.status);
@@ -841,7 +841,7 @@ fn mocked_response(
             "mock for {} {} has no reply configured",
             mock.method, mock.url
         ))
-        .with_hint("call .reply() or .fail()"));
+        .with_hint("give it a status with .reply(200) or .fail(500)"));
     }
     if apply_delay && mock.delay_ms > 0 {
         thread::sleep(Duration::from_millis(mock.delay_ms));
@@ -880,6 +880,7 @@ fn dry_run_response(
     snapshots_dir: &Path,
     snapshot_name: &str,
     mock_calls: &mut MockCalls,
+    session: &Session,
 ) -> DefResult<ResponseValue> {
     check_unresolved_vars(request)?;
     let path = request_path(request)?;
@@ -888,8 +889,15 @@ fn dry_run_response(
         return Ok(response);
     }
 
+    // A recording is replayed by `def run` too only for `.mock_with_snapshot()`.
+    if !(request.mock_with_snapshot && snapshots::exists(snapshots_dir, snapshot_name)) {
+        check_url(session, &request.method, &path)?;
+    }
+
     if request.snapshot || request.mock_with_snapshot {
-        if let Some(response) = snapshots::read(snapshots_dir, snapshot_name, &request.method, &path) {
+        if let Some(response) =
+            snapshots::read(session, snapshots_dir, snapshot_name, &request.method, &path)?
+        {
             return Ok(response);
         }
     }
@@ -917,7 +925,11 @@ fn snapshot_name_for(request: &RequestValue) -> DefResult<String> {
     Ok(snapshots::default_name(&request.method, &path, &request.query_strings))
 }
 
-fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls) -> DefResult<Value> {
+fn execute_http_request_once(
+    request: &RequestValue,
+    mock_calls: &mut MockCalls,
+    session: &Session,
+) -> DefResult<Value> {
     check_unresolved_vars(request)?;
     let path = request_path(request)?;
 
@@ -926,7 +938,26 @@ fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls)
         return Ok(Value::Response(response));
     }
 
+    check_url(session, &request.method, &path)?;
     let mut agent_builder = ureq::AgentBuilder::new();
+    // `check_url` only knows the script's URL. A redirect may lead anywhere,
+    // and every connection starts by resolving its host here.
+    let denied_host = Arc::new(Mutex::new(None));
+    if session.permissions.restricts_net() {
+        let permissions = session.permissions.clone();
+        let denied_host = denied_host.clone();
+        agent_builder = agent_builder.resolver(move |address: &str| {
+            let (host, port) = address.rsplit_once(':').unwrap_or((address, ""));
+            let port = port.parse().unwrap_or(0);
+            if permissions.allows_host(host, port) {
+                return address.to_socket_addrs().map(Iterator::collect);
+            }
+            if let Ok(mut denied) = denied_host.lock() {
+                *denied = Some((host.to_string(), port));
+            }
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+    }
     if let Some(ms) = request.timeout_ms {
         agent_builder = agent_builder.timeout(Duration::from_millis(ms));
     }
@@ -974,6 +1005,9 @@ fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls)
             }));
         }
         Err(ureq::Error::Transport(transport)) => {
+            if let Some((host, port)) = denied_host.lock().ok().and_then(|mut denied| denied.take()) {
+                return Err(permissions::net_denied(&host, port));
+            }
             let msg = if let Some(ref custom) = request.timeout_message {
                 custom.clone()
             } else {
@@ -1009,6 +1043,19 @@ fn execute_http_request_once(request: &RequestValue, mock_calls: &mut MockCalls)
         stub: false,
         snapshot_name: None,
     }))
+}
+
+/// Whether the script may connect to the host of `url`. A URL that doesn't
+/// parse goes through: the request itself reports it.
+fn check_url(session: &Session, method: &str, url: &str) -> DefResult<()> {
+    if !session.permissions.restricts_net() {
+        return Ok(());
+    }
+    let Ok(url) = ureq::request(method, url).request_url() else {
+        return Ok(());
+    };
+    let default_port = if url.scheme() == "https" { 443 } else { 80 };
+    session.permissions.check_host(url.host(), url.port().unwrap_or(default_port))
 }
 
 fn backoff_delay(strategy: &BackoffStrategy, attempt: usize) -> u64 {
@@ -1332,12 +1379,25 @@ const RESPONSE_DATA_METHODS: &[&str] = &[
     "html_all", "html_attr", "assert_snapshot",
 ];
 
+/// `call_response_method_in` with a session of its own.
+#[cfg(test)]
 pub(super) fn call_response_method(
     response: ResponseValue,
     name: &str,
     args: Vec<Value>,
     base_dir: &Path,
     update_snapshots: bool,
+) -> DefResult<Value> {
+    call_response_method_in(response, name, args, base_dir, update_snapshots, &Session::default())
+}
+
+pub(super) fn call_response_method_in(
+    response: ResponseValue,
+    name: &str,
+    args: Vec<Value>,
+    base_dir: &Path,
+    update_snapshots: bool,
+    session: &Session,
 ) -> DefResult<Value> {
     // A stub response (dry-run, no mock or snapshot) carries no real data:
     // every data accessor is unknown. `inspect()` (debug output) and unknown
@@ -1528,20 +1588,20 @@ pub(super) fn call_response_method(
             } else {
                 "error"
             };
-            println!(
+            session.print(&format!(
                 "[inspect] {} ({ok_label}, {}ms)",
                 response.status, response.duration_ms
-            );
+            ));
             if !response.headers.is_empty() {
-                println!("  headers:");
+                session.print("  headers:");
                 for (k, v) in &response.headers {
-                    println!("    {k}: {v}");
+                    session.print(&format!("    {k}: {v}"));
                 }
             }
             if !response.body.is_empty() {
-                println!("  body:");
+                session.print("  body:");
                 for line in response.body.lines() {
-                    println!("    {line}");
+                    session.print(&format!("    {line}"));
                 }
             }
             Ok(Value::Response(response))
@@ -1822,7 +1882,7 @@ pub(super) fn call_response_method(
             if update_snapshots {
                 // Skip the write when this response was just recorded (e.g. by
                 // .snapshot() on the same request) and the files already match.
-                let current = snapshots::read(&snapshots_dir, &snapshot_name, &response.method, &response.url);
+                let current = snapshots::read(session, &snapshots_dir, &snapshot_name, &response.method, &response.url)?;
                 let unchanged = current.as_ref().is_some_and(|recorded| {
                     recorded.status == response.status
                         && recorded.body == response.body
@@ -1830,13 +1890,13 @@ pub(super) fn call_response_method(
                 });
                 if !unchanged {
                     let verb = if current.is_some() { "updated" } else { "saved" };
-                    snapshots::write(&snapshots_dir, &snapshot_name, &response)?;
-                    println!("snapshot: {verb} snapshots/{snapshot_name}");
+                    snapshots::write(session, &snapshots_dir, &snapshot_name, &response)?;
+                    session.print(&format!("snapshot: {verb} snapshots/{snapshot_name}"));
                 }
                 return Ok(Value::Response(response));
             }
 
-            let Some(snapshot) = snapshots::read(&snapshots_dir, &snapshot_name, &response.method, &response.url) else {
+            let Some(snapshot) = snapshots::read(session, &snapshots_dir, &snapshot_name, &response.method, &response.url)? else {
                 return Err(DefError::runtime(format!(
                     "assert_snapshot: no snapshot 'snapshots/{snapshot_name}' for {} {}",
                     response.method, response.url
@@ -1882,7 +1942,7 @@ const TRANSPORT_HEADERS: &[&str] = &[
 ///   extension (`snapshots/get-api-example-com-users-1`) or with one
 ///   of its files' extensions (`.sdef`, `.hdef`, `.jdef`, `.tdef`).
 pub(super) fn load_snapshot_for_mock(
-    base_dir: &Path,
+    Files { base_dir, session }: Files,
     method: &str,
     url: &str,
     explicit: Option<&str>,
@@ -1891,7 +1951,7 @@ pub(super) fn load_snapshot_for_mock(
         None => {
             let name = snapshots::default_name(method, url, &[]);
             let snapshots_dir = base_dir.join("snapshots");
-            snapshots::read(&snapshots_dir, &name, method, url).ok_or_else(|| {
+            snapshots::read(session, &snapshots_dir, &name, method, url)?.ok_or_else(|| {
                 DefError::runtime(format!(
                     "mock.from_snapshot: no snapshot 'snapshots/{name}' for {method} {url}"
                 ))
@@ -1906,7 +1966,7 @@ pub(super) fn load_snapshot_for_mock(
             };
             let dir = path.parent().unwrap_or(Path::new(".")).to_path_buf();
             let stem = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            snapshots::read(&dir, &stem, method, url).ok_or_else(|| {
+            snapshots::read(session, &dir, &stem, method, url)?.ok_or_else(|| {
                 DefError::runtime(format!(
                     "mock.from_snapshot: snapshot '{}' not found (expected '{}.sdef')",
                     path.display(),

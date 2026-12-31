@@ -1,9 +1,9 @@
-use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crate::error::{DefError, DefResult, ErrorCode};
 use crate::value::{MockCondition, MockStep, MockValue, Value};
 
+use super::files::Files;
 use super::http::{
     load_snapshot_for_mock, name_value_args, parse_json_path, read_body_file, read_headers_file, render_template,
 };
@@ -18,7 +18,7 @@ pub(super) fn call_mock_method(
     mut mock: MockValue,
     name: &str,
     args: Vec<Value>,
-    base_dir: &Path,
+    files: Files,
 ) -> DefResult<Value> {
     match name {
         "reply" | "fail" => {
@@ -47,7 +47,7 @@ pub(super) fn call_mock_method(
         }
         "headers_from" => {
             let path = single_string_arg("mock.headers_from", args)?;
-            for (header_name, value) in read_headers_file("mock.headers_from", base_dir, &path)? {
+            for (header_name, value) in read_headers_file("mock.headers_from", files, &path)? {
                 let value = render_template(&value, &mock.vars);
                 set_mock_header(&mut mock.headers, &header_name, &value)?;
             }
@@ -55,9 +55,9 @@ pub(super) fn call_mock_method(
         }
         "body_from" => {
             let path = single_string_arg("mock.body_from", args)?;
-            let raw = read_body_file("mock.body_from", base_dir, &path)?;
+            let raw = read_body_file("mock.body_from", files, &path)?;
+            // Not a response yet: the status must be given with .reply() or .fail().
             mock.body = render_template(&raw, &mock.vars);
-            mock.configured = true;
             Ok(Value::Mock(mock))
         }
         "with_var" => {
@@ -111,7 +111,7 @@ pub(super) fn call_mock_method(
         "then_reply" | "then_fail" => {
             if !mock.configured {
                 return Err(DefError::runtime(format!(
-                    "mock.{name} must come after .reply(...), .fail(...), .body_from(...) or .from_snapshot(...)"
+                    "mock.{name} must come after .reply(...), .fail(...) or .from_snapshot(...)"
                 )));
             }
             let step = match args.as_slice() {
@@ -165,7 +165,7 @@ pub(super) fn call_mock_method(
                     )))
                 }
             };
-            let snapshot = load_snapshot_for_mock(base_dir, &mock.method, &mock.url, explicit)?;
+            let snapshot = load_snapshot_for_mock(files, &mock.method, &mock.url, explicit)?;
             mock.status = snapshot.status;
             mock.headers = snapshot.headers;
             mock.body = snapshot.body;

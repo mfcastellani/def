@@ -98,6 +98,9 @@ pub struct RequestValue {
     pub headers: Vec<(String, String)>,
     pub query_strings: Vec<(String, String)>,
     pub body: Option<String>,
+    /// Fields of `.form_from(...)`, not yet URL-encoded, so variables
+    /// registered later still find their placeholders. `body` is their encoding.
+    pub form: Option<Vec<(String, String)>>,
     pub vars: Vec<(String, String)>,
     pub retries: u32,
     pub backoff: BackoffStrategy,

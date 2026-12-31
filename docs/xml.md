@@ -65,7 +65,7 @@ the `user:` prefix above resolves `user:GetUserResponse` correctly even though t
 
 - **`xml_ns` must be called directly on a named response variable** (`res.xml_ns(...)`, not `some_expression().xml_ns(...)`), as its own statement — it mutates that variable's namespace registry in place, the same way `request.header(...)` mutates a named request. It is not chainable and does not return a usable value (`null`); calling it anywhere else raises a clear runtime error.
 - **Unprefixed segments are namespace-agnostic** — `res.xml("/Envelope/Body")` matches `Envelope`/`Body` by local name only, regardless of any namespace they belong to. This is exactly the pre-1.0 behavior, preserved unconditionally so every path that worked before namespaces existed keeps working.
-- **Unknown prefix** — using a `prefix:tag` segment whose prefix was never registered with `xml_ns` raises `runtime error: unknown xml namespace prefix '...'`, distinct from a syntax error.
+- **Unknown prefix** — using a `prefix:tag` segment whose prefix was never registered with `xml_ns` raises `error[runtime-error]: unknown xml namespace prefix '...'`, distinct from a syntax error.
 - **Duplicate registration** — calling `xml_ns` again with a prefix that's already registered replaces its URI; the last registration for a given prefix wins (the same rule `request.header` uses for repeated header names).
 - Namespace registrations only affect **path segments** (element names). Attribute names passed to `xml_attr`/`xml_attr_all` are always matched by local name, unqualified — namespaced attributes (e.g. `xsi:type`) are not supported.
 
@@ -82,16 +82,16 @@ ids = res.xml_attr_all("/items/item", "id")
 
 | Condition                        | Behaviour                                                |
 |-----------------------------------|-----------------------------------------------------------|
-| Body is not valid XML             | `runtime error: response body is not valid XML`           |
-| Path does not follow syntax       | `runtime error: invalid xml path '...'`                   |
-| Path not found (`xml`)            | `runtime error: xml path '...' not found`                 |
+| Body is not valid XML             | `error[runtime-error]: response body is not valid XML`           |
+| Path does not follow syntax       | `error[runtime-error]: invalid xml path '...'`                   |
+| Path not found (`xml`)            | `error[runtime-error]: xml path '...' not found`                 |
 | Path not found (`xml_exists`)     | returns `false` — no error                                |
-| Unknown namespace prefix          | `runtime error: unknown xml namespace prefix '...'`       |
-| Attribute not found (`xml_attr`)  | `runtime error: xml attribute '...' not found at '...'`   |
-| Empty prefix/uri (`xml_ns`)       | `runtime error: xml namespace prefix cannot be empty` / `xml namespace uri cannot be empty` |
-| `xml_ns` on a non-named-variable receiver | `runtime error: response.xml_ns must be called directly on a named response variable, e.g. res.xml_ns("prefix", "uri")` |
+| Unknown namespace prefix          | `error[runtime-error]: unknown xml namespace prefix '...'`       |
+| Attribute not found (`xml_attr`)  | `error[runtime-error]: xml attribute '...' not found at '...'`   |
+| Empty prefix/uri (`xml_ns`)       | `error[runtime-error]: xml namespace prefix cannot be empty` / `xml namespace uri cannot be empty` |
+| `xml_ns` on a non-named-variable receiver | `error[runtime-error]: response.xml_ns must be called directly on a named response variable, e.g. res.xml_ns("prefix", "uri")` |
 
-`response body is not valid XML` applies uniformly across every `xml_*` method, including `xml_exists` and `xml_count` — an empty or malformed body is a body-level error, not a "not found" case. Malformed server XML and invalid queries never panic; they always surface as a `runtime error`.
+`response body is not valid XML` applies uniformly across every `xml_*` method, including `xml_exists` and `xml_count` — an empty or malformed body is a body-level error, not a "not found" case. Malformed server XML and invalid queries never panic; they always stop the script with a `runtime-error`.
 
 ## Sending XML Request Bodies
 

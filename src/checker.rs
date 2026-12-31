@@ -1,9 +1,10 @@
-use std::{collections::HashMap, path::Path};
+use std::{collections::HashMap, path::Path, rc::Rc};
 
 use crate::diagnostic::{Diagnostic, Stage};
 use crate::interpreter::Interpreter;
 use crate::lexer::Lexer;
 use crate::parser::Parser as DefParser;
+use crate::session::Session;
 
 /// What `def check` found.
 #[derive(Debug, Default)]
@@ -13,6 +14,9 @@ pub struct CheckReport {
     /// Statements the dry-run skipped because they read a live HTTP response
     /// (no mock or saved snapshot answered the request).
     pub skipped: usize,
+    /// What `inspect()` printed. Returned rather than printed, so it can't get
+    /// mixed into a JSON report or the language server's protocol stream.
+    pub output: String,
 }
 
 impl CheckReport {
@@ -39,6 +43,17 @@ pub fn check_source(
     label: &str,
     params: HashMap<String, String>,
 ) -> CheckReport {
+    check_with_session(source, base_dir, label, params, Session::capturing())
+}
+
+/// `check_source` under the options `session` was made with.
+pub fn check_with_session(
+    source: &str,
+    base_dir: &Path,
+    label: &str,
+    params: HashMap<String, String>,
+    session: Session,
+) -> CheckReport {
     let to_diagnostics = |errors: Vec<_>, stage| {
         errors
             .into_iter()
@@ -60,9 +75,11 @@ pub fn check_source(
     let mut diagnostics =
         to_diagnostics(crate::resolver::resolve_program_all(&program), Stage::Names);
 
+    let session = Rc::new(session);
     let mut interpreter = Interpreter::with_base_dir(base_dir)
         .with_source_file(label)
         .with_dry_run(true)
+        .with_session(session.clone())
         .with_params(params);
     // The errors are collected below; the result only repeats the first.
     let _ = interpreter.interpret(&program);
@@ -88,14 +105,12 @@ pub fn check_source(
     CheckReport {
         diagnostics,
         skipped: interpreter.dry_run_skipped(),
+        output: session.take_output(),
     }
 }
 
 fn report(diagnostics: Vec<Diagnostic>) -> CheckReport {
-    CheckReport {
-        diagnostics,
-        skipped: 0,
-    }
+    CheckReport { diagnostics, ..CheckReport::default() }
 }
 
 #[cfg(test)]
@@ -187,6 +202,17 @@ mod tests {
                 report.diagnostics
             );
         }
+    }
+
+    #[test]
+    fn inspect_output_is_returned_not_printed() {
+        let report = check(
+            "def m as mock(GET, \"/u\").reply(200, \"hi\")\n\
+             def r as response(request(GET).path(\"https://a.com/u\").with_mocks(m).do())\n\
+             r.inspect()\nprint(\"suppressed\")\n",
+        );
+        assert!(report.is_ok());
+        assert_eq!(report.output, "[inspect] 200 (ok, 0ms)\n  body:\n    hi\n");
     }
 
     /// `(` after a name in a header opens a call or the block, depending on

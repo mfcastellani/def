@@ -1,18 +1,27 @@
 # CLI Reference
 
 ```
-Usage: def <command> [file] [--param KEY=VALUE]...
+Usage: def <command> [file] [options]
 
 Commands:
-  run    <file>   Execute a .def script
-  check  <file>   Validate without hitting the network (dry-run)
-  server <file>   Start a local HTTP mock server from a .def file
-  help   [topic]  Show language help topics
-  lsp             Start the DefLang language server (speaks LSP over stdio)
+  run    <file>    Execute a .def script
+  check  <file>    Validate without hitting the network (dry-run)
+  parse  <command> Turn a curl or wget command into a .def script
+  server <file>    Start a local HTTP mock server from a .def file
+  help   [topic]   Show language help topics
+  lsp              Start the DefLang language server (speaks LSP over stdio)
 
 Options:
   --param KEY=VALUE   Pass a named parameter to the script (repeatable)
-  --format text|json  Output format of `check` (default: text)
+  --update-snapshots  run: re-record snapshots instead of replaying or comparing
+  --seed NUMBER       Make random() return the same values on every run
+  --format FORMAT     check: text or json; run: text, json or junit (default: text)
+  --sandbox           Deny everything the --allow-* options don't allow
+  --allow-net[=HOST,...]    Allow connecting to these hosts (no value: any)
+  --allow-read[=PATH,...]   Allow reading outside the script's folder
+  --allow-write[=PATH,...]  Allow writing files
+  --allow-env[=NAME,...]    Allow reading environment variables
+  --port NUMBER       server: port to listen on (default: 8765)
   --version           Print the version number
   --help              Show this help message
 ```
@@ -33,9 +42,143 @@ error[assertion-failed]: assertion failed: POST /users should return 201, got 40
 def run workflow.def
 def run workflow.def --param env=staging --param timeout=3000
 def run workflow.def --update-snapshots
+def run workflow.def --format json
 ```
 
 `--update-snapshots` re-records snapshots: `.snapshot()` and `.mock_with_snapshot()` call the API and overwrite their files, and `assert_snapshot()` saves the response instead of comparing. See [Snapshots](requests.md#updating-snapshots).
+
+### Run results
+
+`--format json` prints a single JSON object with the result of every assertion that ran, for AI agents and scripts:
+
+```bash
+def run workflow.def --format json
+```
+
+```json
+{
+  "file": "workflow.def",
+  "ok": false,
+  "duration_ms": 184,
+  "passed": 1,
+  "failed": 1,
+  "assertions": [
+    {
+      "kind": "assert",
+      "ok": true,
+      "message": null,
+      "file": "workflow.def",
+      "line": 4,
+      "column": 1,
+      "source": "assert(res.ok())"
+    },
+    {
+      "kind": "expect",
+      "ok": false,
+      "message": "expect(size < 100) failed: status=200, ok=true, duration=180ms",
+      "file": "workflow.def",
+      "line": 5,
+      "column": 5,
+      "source": "res.expect(size < 100)"
+    }
+  ],
+  "errors": [
+    {
+      "code": "expectation-failed",
+      "stage": "run",
+      "message": "expect(size < 100) failed: status=200, ok=true, duration=180ms",
+      "file": "workflow.def",
+      "line": 5,
+      "column": 5,
+      "length": 6,
+      "hint": null
+    }
+  ],
+  "output": "user created\n",
+  "seed": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `ok` | `true` when the script ran to the end (same as exit code `0`) |
+| `passed`, `failed` | How many assertions passed and failed |
+| `assertions` | Every assertion executed, in order; one inside a loop or function appears once per execution |
+| `kind` | `assert`, `expect` or `assert_snapshot` |
+| `message` | The failure, or `null` when it passed |
+| `file`, `line`, `column` | Where the assertion is: in the script or in an imported module |
+| `source` | The source line, trimmed |
+| `errors` | What stopped the script, in the same shape as in [`check`](#json-output); empty when `ok` |
+| `output` | What the script printed with `print()` and `inspect()` |
+| `seed` | The seed behind the script's random values (see [`--seed`](#repeating-random-values)), or `null` when it used none |
+
+`--format junit` prints the same results as JUnit XML, which GitLab, Jenkins and most CI services display natively. Each assertion is a test case; an error that is not a failed assertion (a request that could not be sent, say) is a test case of its own:
+
+```bash
+def run workflow.def --format junit > results.xml
+```
+
+With both formats, stdout holds only the report: the script's output goes inside it. A run still stops at the first error, since its statements have real side effects, so assertions after a failed one are not listed. The exit code is the same as in text mode: `0` when `ok`, `1` otherwise.
+
+### Repeating random values
+
+`--seed` makes `integer().random(min, max)` and `float().random(min, max)` return the same values on every run, in the script and in the modules it imports:
+
+```bash
+$ def run examples/brazilian_docs/cnpj.def --seed 42
+CNPJ: 55.640.478/0001-78
+$ def run examples/brazilian_docs/cnpj.def --seed 42
+CNPJ: 55.640.478/0001-78
+```
+
+Without `--seed`, every run picks a new seed. When such a run fails after drawing random values, it says which seed it used, so the failure can be repeated (`--format json` always reports it, in `seed`; `junit`, as a property of the suite):
+
+```
+note: this run used random values; --seed 2874093671 repeats them
+```
+
+The seed is any integer from 0 up. `def check` accepts it too. It fixes the sequence of random values, not the rest of the script: `datetime` is still the current time and live responses still vary, and a script edited to draw more values, or in another order, gets different ones. The same seed may give different values in another version of DefLang.
+
+### Limiting what a script may do
+
+By default a script can do whatever you can: call any host, read and write any file, read environment variables. To run a script you have not read, such as one written by an AI assistant, say what it may touch:
+
+```bash
+def run generated.def --allow-net=api.example.com
+def run generated.def --allow-net=api.example.com,localhost:3000 --allow-write=reports
+def run generated.def --sandbox                    # nothing but its own folder, read-only
+```
+
+Any of these options turns the limits on, and **everything that is not allowed is then denied**: with only `--allow-net=api.example.com`, the script can't write files either.
+
+| Option | Allows | When limits are on and it is absent |
+|---|---|---|
+| `--allow-net=HOST,...` | Connecting to these hosts | No network; mocks and `.mock_with_snapshot()` recordings still answer |
+| `--allow-read=PATH,...` | Reading these files and folders | Only the script's folder and what is inside it (its templates, modules, snapshots) |
+| `--allow-write=PATH,...` | Creating and writing these files, or files in these folders, snapshots included | No writing |
+| `--allow-env=NAME,...` | `from_env_var` on these variables | Only variables that came from the script's own `.edef` files |
+| `--sandbox` | Nothing: it only turns the limits on | |
+
+An `--allow-*` option without a value (`--allow-net`) allows everything of its kind. Options can be repeated; values need the `=`.
+
+- **Hosts**: `api.example.com` is that host on any port, `localhost:3000` that port only, `*.example.com` any subdomain (not `example.com` itself). Redirects are held to the same list.
+- **Paths** are relative to the current directory, not to the script. Links and `..` are resolved first, so they don't lead out of an allowed folder.
+- The limits also apply to imported modules.
+
+A denied operation stops the script with the code `permission-denied` and the option that would allow it:
+
+```
+error[permission-denied]: connecting to 'other.com:443' is not allowed
+ --> generated.def:8:1
+  |
+8 | def r as response(request(GET).path("https://other.com/x").do())
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = hint: allow it with --allow-net=other.com
+```
+
+`def check` takes the same options and reports what would be denied without running anything for real, as far as the offline run gets.
+
+These limits are enforced by the interpreter, not by the operating system. They don't limit time, memory, or how many requests a script sends, and an allowed host can receive anything the script can read. For code you actively distrust, add a container or another OS-level sandbox.
 
 ## check
 
@@ -152,7 +295,7 @@ def check broken.def --format json
 | `errors` | Every problem found, in line order; empty when `ok` |
 | `skipped` | Statements not verified because they read a live response, or a value an earlier error left unknown |
 | `code` | Stable identifier: match on it, not on the message, which may be reworded |
-| `stage` | Which pass found it: `input`, `syntax`, `names` or `dry-run` |
+| `stage` | Which pass found it: `input`, `syntax`, `names` or `dry-run`; in `def run`, `input`, `syntax` or `run` |
 | `message` | The error, without its location or hint |
 | `file` | The file the error is in: the checked file or an imported module |
 | `line` | 1-based line number, or `null` when the error is not tied to a place in the file |
@@ -181,9 +324,62 @@ Error codes:
 | `assertion-failed` | An `assert(...)` that failed |
 | `expectation-failed` | A `response.expect(...)` that failed |
 | `request-error` | A request that could not be built or sent |
+| `permission-denied` | Something [`--sandbox` or the `--allow-*` options](#limiting-what-a-script-may-do) don't allow |
 | `runtime-error` | Any other error found by the dry-run |
 
-New codes may be added; existing codes keep their meaning. `def run` keeps its one-line error format and still stops at the first error, since its statements have real side effects.
+New codes may be added; existing codes keep their meaning. `def run` stops at the first error, since its statements have real side effects.
+
+## parse
+
+Turns a `curl` or `wget` command into a script. Put `def parse` in front of the command:
+
+```bash
+$ def parse curl https://api.example.com/users -H 'Authorization: Bearer abc' --json '{"name":"Ana"}'
+wrote post-api-example-com-users.def
+wrote post-api-example-com-users.jdef
+run it with: def run post-api-example-com-users.def
+note: the script contains credentials from the command; before sharing it, read them with from_env_var
+```
+
+```def syntax
+def authorization as string("Bearer abc")
+
+def res as response(
+  request(POST)
+    .path("https://api.example.com/users")
+    .header("Authorization", authorization)
+    .header("Content-Type", "application/json")
+    .header("Accept", "application/json")
+    .body_from("post-api-example-com-users.jdef")
+    .mock_with_snapshot("post-api-example-com-users")
+    .do()
+)
+
+print(res.body())
+res.expect(ok)
+```
+
+The response is cached: the first `def run` calls the API and records the response under `snapshots/`, and later runs replay it without network, whatever the method. `def run FILE --update-snapshots` calls the API again; to always call it, remove the `.mock_with_snapshot(...)` line. See [Snapshots](requests.md#snapshots).
+
+| Option | Effect |
+|---|---|
+| `-o FILE`, `--output FILE` | Name of the script (default: from the method and URL). The body file and the snapshot take the same name |
+| `--force` | Replace existing files; without it, nothing is overwritten |
+
+They go before the command: everything from `curl` on belongs to it. The command can also be one quoted string, or come from standard input with `-`, which suits a request copied from the browser ("Copy as cURL (bash)"):
+
+```bash
+def parse -o users 'curl https://api.example.com/users -H "Accept: application/json"'
+xclip -o | def parse -o users -
+```
+
+Request bodies become files, since DefLang reads them from files: `.fdef` for forms, `.jdef` for JSON, `.xdef` for XML, `.tdef` for anything else. Methods, headers, data (`-d`, `--data-*`, `--json`, `@file`), `-G`, basic and bearer authentication, cookies, timeouts and retries are translated.
+
+The script sends the request the command would send. Options about output and progress (`-s`, `-o`, `-v`, …) are dropped. An option with no equivalent in DefLang that could change the outcome (`-k`, `--proxy`, `--cert`, …) is left out with a note, and one the request can't do without (`-F`, `--digest`, …) is an error. Three differences remain:
+
+- DefLang always follows redirects; `curl` only does with `-L`.
+- The default `User-Agent` is DefLang's, unless the command sets one.
+- Bodies must be text, and text with `{{` in a header or body can't be sent.
 
 ## server
 
@@ -208,7 +404,7 @@ Loaded mocks:
 
 An unknown route returns `404` with the list of available mocks in the body. Requests are handled one at a time, in arrival order.
 
-The server refuses to start if a mock has no `.reply()`/`.fail()`, or if two mocks have the same method, URL and conditions (the second could never answer). See the [README](../README.md#mock-server) for a full example.
+The server refuses to start if a mock has no `.reply()`, `.fail()` or `.from_snapshot()`, or if two mocks have the same method, URL and conditions (the second could never answer). See the [README](../README.md#mock-server) for a full example.
 
 ## lsp
 
@@ -231,10 +427,10 @@ Shows the built-in language reference. Run without a topic to list all available
 def help
 def help request
 def help loops
-def help mocks
+def help mock
 ```
 
-Available topics: `array`, `assert`, `body`, `check`, `conditionals`, `datetime`, `delay`, `envvars`, `expect`, `float`, `function`, `headers`, `imported`, `inspect`, `integer`, `json`, `loops`, `match`, `mock`, `params`, `query_string`, `reference`, `request`, `response`, `retry`, `string`, `tuple`.
+Available topics: `array`, `assert`, `body`, `boolean`, `check`, `conditionals`, `const`, `datetime`, `delay`, `envvars`, `expect`, `file`, `float`, `form`, `function`, `headers`, `html`, `imported`, `inspect`, `integer`, `json`, `loops`, `match`, `mock`, `null`, `params`, `parse`, `query_string`, `range`, `reference`, `request`, `response`, `retry`, `run`, `server`, `snapshot`, `string`, `tuple`, `xml`, and `about`.
 
 ### The whole language on one page
 

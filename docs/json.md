@@ -54,9 +54,9 @@ Typed variables can't hold `null`: `def d as string(res.json("$.deleted_at"))` i
 
 | Condition                      | Behaviour                                        |
 |--------------------------------|--------------------------------------------------|
-| Body is not valid JSON         | `runtime error: response body is not valid JSON` |
-| Path does not follow syntax    | `runtime error: invalid json path '...'`         |
-| Path not found (`json`)        | `runtime error: json path '...' not found`       |
+| Body is not valid JSON         | `error[runtime-error]: response body is not valid JSON` |
+| Path does not follow syntax    | `error[runtime-error]: invalid json path '...'`         |
+| Path not found (`json`)        | `error[runtime-error]: json path '...' not found`       |
 | Path not found (`json_exists`) | returns `false` — no error                       |
 
 ## Limitations (current MVP)

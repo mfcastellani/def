@@ -146,14 +146,17 @@ impl Interpreter {
         };
 
         if !passed {
-            return Err(DefError::runtime(match message {
+            let message = match message {
                 Some(message) => format!("assertion failed: {message}"),
                 None => "assertion failed".to_string(),
-            })
+            };
+            self.session.record_assertion("assert", Some(message.clone()));
+            return Err(DefError::runtime(message)
             .with_code(ErrorCode::AssertionFailed)
             .with_focus("assert"));
         }
 
+        self.session.record_assertion("assert", None);
         Ok(Value::Boolean(passed))
     }
 
@@ -198,7 +201,7 @@ impl Interpreter {
         // errors in it; only the output is suppressed.
         let output = printable_value(&self.evaluate_expression(&args[0], scopes)?);
         if !self.dry_run {
-            println!("{output}");
+            self.session.print(&output);
         }
         Ok(Value::Null)
     }

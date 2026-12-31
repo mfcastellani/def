@@ -163,6 +163,7 @@ mod mock_matching;
 mod mocks;
 mod numeric;
 mod params;
+mod permissions;
 mod positions;
 mod query_string;
 mod strings;

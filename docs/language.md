@@ -61,8 +61,8 @@ Mixing `integer` and `float` in `+`, `-`, `*`, `%` also produces a `float`. Divi
 `integer` is a signed 64-bit value (`-9223372036854775808` to `9223372036854775807`). Integer arithmetic is checked: a result outside that range stops the script with an error instead of wrapping around, for example:
 
 ```
-runtime error: integer overflow: 9223372036854775807 + 1 does not fit in a 64-bit integer (range -9223372036854775808 to 9223372036854775807)
-runtime error: division by zero: 10 / 0
+error[runtime-error]: integer overflow: 9223372036854775807 + 1 does not fit in a 64-bit integer (range -9223372036854775808 to 9223372036854775807)
+error[runtime-error]: division by zero: 10 / 0
 ```
 
 ## Types
@@ -87,6 +87,8 @@ def t as string(f.to_string())         // t == "9.5"
 | `to_integer()`     | `integer` | `float` only: truncates toward zero (`3.9` → `3`, `-3.9` → `-3`); error if the value doesn't fit in 64 bits |
 
 `float.random` also accepts integer arguments.
+
+Run with `--seed NUMBER` to get the same random values every time. See [Repeating random values](cli.md#repeating-random-values).
 
 ### string
 
@@ -117,10 +119,10 @@ print("next page: {{id + 1}}")
 ```
 
 - Placeholders are evaluated every time the string expression is evaluated, using the variables in scope at that point.
-- A placeholder with a syntax error is reported when the script is parsed (also by `def check`); an undefined variable inside one is a runtime error.
+- A placeholder with a syntax error is reported when the script is parsed (also by `def check`); an undefined variable inside one is an error like any other undefined name.
 - To write a string literal inside a placeholder, escape its quotes: `"{{concat(name, \"!\")}}"`.
 - To keep a literal `{{` in a string (for example a template you send as-is), escape the first brace: `"\{{name}}"` produces `{{name}}`.
-- An opening `{{` without a closing `}}` is a lexer error.
+- An opening `{{` without a closing `}}` is an error (`invalid-interpolation`).
 - A few positions need a **plain** string literal, because they are resolved before the script runs or are constants: `imported("path")`, `envvars("path")`, `match` patterns, and the HTTP method in `request(...)` / `mock(...)`. A `{{...}}` there is reported as an error that says so.
 
 `{{variable}}` placeholders inside template **files** (`.jdef`, `.hdef`, `.qdef`, `.tdef`, `.xdef`, `.fdef`) are a separate mechanism: they are filled from `with_var(...)`, not from the scope. See [Template Variables](requests.md#template-variables).
@@ -247,7 +249,7 @@ print(names[1])
 | `len()`           | `integer` | Number of elements                  |
 | `is_empty()`      | `boolean` | True when the array has no elements |
 | `get(index)`      | element   | Element at zero-based index         |
-| `push(value)`     | —         | Append a value                      |
+| `push(value)`     | `array`   | Append a value; returns the updated array |
 | `join(separator)` | `string`  | Join the elements with `separator` (default `""`); strings as-is, other values as `print` shows them |
 
 Index access via `array[n]` is also supported.
@@ -315,8 +317,11 @@ assert(res.status() == 201, "POST /users should return 201, got {{res.describe_s
 ```
 
 ```
-runtime error: assertion failed at line 2 in 'workflow.def'
-runtime error: assertion failed: POST /users should return 201, got 409 Conflict at line 4 in 'workflow.def'
+error[assertion-failed]: assertion failed: POST /users should return 201, got 409 Conflict
+ --> workflow.def:4:1
+  |
+4 | assert(res.status() == 201, "POST /users should return 201, got {{res.describe_status()}}")
+  | ^^^^^^
 ```
 
 - The message must be a `string`; [interpolation](#interpolation) lets it show the actual values.

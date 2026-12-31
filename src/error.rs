@@ -54,13 +54,14 @@ pub enum ErrorCode {
     AssertionFailed,
     ExpectationFailed,
     RequestError,
+    PermissionDenied,
     RuntimeError,
 }
 
 impl ErrorCode {
     /// Every code, in documentation order.
     #[cfg(test)]
-    pub const ALL: [ErrorCode; 18] = [
+    pub const ALL: [ErrorCode; 19] = [
         ErrorCode::UnreadableFile,
         ErrorCode::InvalidParam,
         ErrorCode::UnexpectedCharacter,
@@ -78,6 +79,7 @@ impl ErrorCode {
         ErrorCode::AssertionFailed,
         ErrorCode::ExpectationFailed,
         ErrorCode::RequestError,
+        ErrorCode::PermissionDenied,
         ErrorCode::RuntimeError,
     ];
 
@@ -100,6 +102,7 @@ impl ErrorCode {
             ErrorCode::AssertionFailed => "assertion-failed",
             ErrorCode::ExpectationFailed => "expectation-failed",
             ErrorCode::RequestError => "request-error",
+            ErrorCode::PermissionDenied => "permission-denied",
             ErrorCode::RuntimeError => "runtime-error",
         }
     }

@@ -70,7 +70,7 @@ fn validate_mocks(mocks: &[(String, MockValue)]) -> DefResult<()> {
                 mock.method.to_ascii_uppercase(),
                 extract_path(&mock.url),
             ))
-            .with_hint("add .reply() or .fail()"));
+            .with_hint("give it a status with .reply(200) or .fail(500)"));
         }
     }
 

@@ -11,9 +11,10 @@
 //! `GET https://api.example.com/users?page=2` → `get-api-example-com-users-page-2`.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::{DefError, DefResult};
+use crate::session::Session;
 use crate::value::ResponseValue;
 
 /// Body file extensions, in the order they are looked up.
@@ -101,7 +102,33 @@ pub(super) fn exists(dir: &Path, name: &str) -> bool {
 }
 
 /// Reads snapshot `name` from `dir`; `None` when its `.sdef` is missing or invalid.
-pub(super) fn read(dir: &Path, name: &str, method: &str, url: &str) -> Option<ResponseValue> {
+pub(super) fn read(
+    session: &Session,
+    dir: &Path,
+    name: &str,
+    method: &str,
+    url: &str,
+) -> DefResult<Option<ResponseValue>> {
+    for path in files_of(dir, name).filter(|path| path.exists()) {
+        session.permissions.check_read(&path)?;
+    }
+    Ok(read_files(dir, name, method, url))
+}
+
+/// Every file snapshot `name` may have.
+fn files_of<'a>(dir: &'a Path, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
+    ["sdef", "hdef"]
+        .iter()
+        .chain(BODY_EXTENSIONS)
+        .map(move |ext| dir.join(format!("{name}.{ext}")))
+}
+
+/// Whether the script may record snapshot `name`.
+pub(super) fn check_write(session: &Session, dir: &Path, name: &str) -> DefResult<()> {
+    files_of(dir, name).try_for_each(|path| session.permissions.check_write(&path))
+}
+
+fn read_files(dir: &Path, name: &str, method: &str, url: &str) -> Option<ResponseValue> {
     let status: i64 = fs::read_to_string(dir.join(format!("{name}.sdef")))
         .ok()?
         .trim()
@@ -139,7 +166,13 @@ pub(super) fn read(dir: &Path, name: &str, method: &str, url: &str) -> Option<Re
 
 /// Writes (or overwrites) snapshot `name` in `dir`. Files left over from a
 /// previous recording with a different body type are removed.
-pub(super) fn write(dir: &Path, name: &str, response: &ResponseValue) -> DefResult<()> {
+pub(super) fn write(
+    session: &Session,
+    dir: &Path,
+    name: &str,
+    response: &ResponseValue,
+) -> DefResult<()> {
+    check_write(session, dir, name)?;
     let io_error = |error: std::io::Error| {
         DefError::runtime(format!(
             "snapshot: failed to write '{}': {error}",

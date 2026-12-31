@@ -48,9 +48,11 @@ This installs the `def` binary:
 ```bash
 def run workflow.def
 def run workflow.def --param env=staging
+def run workflow.def --format json     # result of every assertion (json or junit)
 def check workflow.def        # dry-run check: every error, with hints
 def check workflow.def --format json   # same report as JSON
 def server mocks.def          # start a local mock server
+def parse curl https://api.example.com/users   # curl or wget command → script
 def help request              # built-in reference
 def help reference            # the whole language on one page (for AI assistants)
 ```
@@ -74,6 +76,10 @@ cargo run -- run examples/types/integer.def
 - **File templates** — `.hdef` (headers), `.qdef` (query strings), `.jdef` (JSON body), `.tdef` (text body), `.xdef` (XML body) with `{{variable}}` substitution
 - **Imports** — split workflows into modules; share helpers across files
 - **Environment variables** — load defaults from `.edef` files, override with system env
+- **From curl to a script** — `def parse curl ...` (or `wget`) writes the equivalent `.def`, with the response cached as a snapshot
+- **Machine-readable results** — `def run --format json` (AI agents, scripts) or `--format junit` (CI) reports every assertion with its position and outcome
+- **Reproducible runs** — `--seed NUMBER` makes `random()` return the same values every time; a failed run says which seed repeats it
+- **Permissions** — `--allow-net=api.example.com`, `--allow-write=reports`, `--allow-read`, `--allow-env` and `--sandbox` limit what a script may touch, redirects and imported modules included
 - **CLI parameters** — pass typed values at runtime with `--param KEY=VALUE`
 - **Dry-run mode** — `def check` validates the full script without touching the network; mocks and saved snapshots answer requests offline so assertions on them are checked too. It reports every error at once, pointing at the exact line and column with a source excerpt, a stable code and a hint for the likely fix; `--format json` gives editors, CI and AI agents the same report as structured data
 - **JSON path** — extract and assert on response fields with `res.json("$.user.name")`
@@ -96,7 +102,7 @@ cargo run -- run examples/types/integer.def
 | [Imports](docs/imports.md) | Multi-file workflows and module organization |
 | [Environment Variables](docs/envvars.md) | `.edef` files and `from_env_var` |
 | [Parameters](docs/params.md) | `--param` and `from_cmd_param` |
-| [CLI Reference](docs/cli.md) | `run`, `check`, `server`, `help` subcommands |
+| [CLI Reference](docs/cli.md) | `run`, `check`, `parse`, `server`, `help`, `lsp` subcommands |
 | [Text Files](docs/text_files.md) | Read, write, and append text files with `file(READ\|WRITE\|APPEND)` |
 
 The built-in `def help <topic>` command also covers everything above from the terminal.
@@ -107,7 +113,7 @@ DefLang is small enough to fit in an assistant's context whole, and its tools sp
 
 1. **Teach it the language**: `def help reference` prints [docs/reference.md](docs/reference.md), the whole language on one page, including what DefLang spells differently from other languages. The [llms.txt](llms.txt) file points assistants that browse the repository to it.
 2. **Let it check its own work**: `def check script.def --format json` reports every error at once, offline, each with a stable code, the exact line and column, and a hint for the fix. The assistant fixes the script and checks again until `"ok": true`.
-3. **Run it**: `def run script.def`.
+3. **Run it within limits**: `def run script.def --allow-net=api.example.com --format json` denies [everything not allowed](docs/cli.md#limiting-what-a-script-may-do) (other hosts, writing files, environment variables) and reports the result of every assertion, what the script printed and the error that stopped it, if any.
 
 ## Mock Server
 
@@ -162,6 +168,7 @@ The `examples/` directory is organized by topic:
 
 ```
 examples/
+├── check_errors/      # an invalid script and the report def check gives for it
 ├── assertions/        # assert(), json() assertions, and assert_snapshot() for structural validation
 ├── html/              # HTML scraping with CSS selectors, regex matching, and form submission
 ├── xml/               # XML response querying with a path syntax, namespaces (SOAP), and .type(XML)/.xdef request bodies

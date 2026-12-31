@@ -4,7 +4,7 @@
 // script — after a calculation, after an HTTP call, or between workflow steps.
 //
 // assert(expr, "message") adds your own message to the failure:
-//   runtime error: assertion failed: <message> at line N in 'file.def'
+//   error[assertion-failed]: assertion failed: <message>
 // The message is any string and supports {{expression}} interpolation, so it
 // can show the actual value. It is only evaluated when the assertion fails.
 

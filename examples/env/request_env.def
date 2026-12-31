@@ -11,8 +11,8 @@
 //
 // from_env_var has no dependency on envvars — it reads directly from the
 // process environment regardless of where the value came from. If the
-// variable is not set in either place, execution aborts with a runtime error:
-//   runtime error: environment variable 'X' is not set
+// variable is not set in either place, execution aborts with:
+//   error[runtime-error]: environment variable 'X' is not set
 //
 // Override example:
 //   DEF_EXAMPLE_ENV=staging cargo run -- examples/env/request_env.def

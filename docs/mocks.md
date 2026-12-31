@@ -55,7 +55,7 @@ assert(health.ok())
 | `.fail(status, body)`    | Same as `.reply(status, body)`                            |
 | `.header("Name", val)` or `.header(tuple("Name", val))` | Add a response header inline; `val` may be a string, integer, float or boolean |
 | `.headers_from("file")`  | Load response headers from a `.hdef` file                 |
-| `.body_from("file")`     | Load the response body from a file (`.jdef`, `.tdef`, `.xdef`, `.json`, `.html`, … — any text file) |
+| `.body_from("file")`     | Load the response body from a file (`.jdef`, `.tdef`, `.xdef`, `.json`, `.html`, … — any text file); needs a `.reply(status)` or `.fail(status)` too |
 | `.with_var(identifier)`  | Register a template variable for file templates           |
 | `.when_query("name", val)` | Only answer requests with this query parameter value — see [Conditions](#conditions) |
 | `.when_header("Name", val)` | Only answer requests with this header value |
@@ -194,11 +194,11 @@ def flaky as mock(GET, "/report")
 // 1st request: 503 "warming up", 2nd: 503 "warming up", 3rd and later: 200
 ```
 
-Useful to test retry loops, polling until a job finishes, or token expiry (`200`, then `401`). The count is per mock and shared by every request that uses it, including copies of the mock in arrays. `.then_reply(status)` without a body keeps the previous body; headers apply to every response in the sequence. `.then_reply` must come after the first response (`.reply`, `.fail`, `.body_from` or `.from_snapshot`).
+Useful to test retry loops, polling until a job finishes, or token expiry (`200`, then `401`). The count is per mock and shared by every request that uses it, including copies of the mock in arrays. `.then_reply(status)` without a body keeps the previous body; headers apply to every response in the sequence. `.then_reply` must come after the first response (`.reply`, `.fail` or `.from_snapshot`).
 
 ## Matching Rules
 
 - A request is answered by the most specific matching mock (see [Which mock answers](#which-mock-answers)); the same rules apply in scripts and in [`def server`](cli.md#server).
-- If a mock matches but has no `.reply()` or `.fail()` configured → runtime error.
+- If a mock matches but has no status, from `.reply()`, `.fail()` or `.from_snapshot()` → error. `.body_from()` alone is not enough: the status is always explicit.
 - If no mock matches → the real HTTP request is made (in `def server`: a `404` listing the available mocks).
 - In dry-run (`def check`) mode → mocks are used exactly as in `def run` (their `.delay()` is skipped, sequences advance), so assertions on mocked responses are checked offline. See [CLI Reference](cli.md#check).

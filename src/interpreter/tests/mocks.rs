@@ -149,3 +149,26 @@ assert(res.header("X-Version") == "2")
     );
     assert_eq!(value, Value::Boolean(true));
 }
+
+#[test]
+fn mock_with_only_a_body_errors_until_it_has_a_status() {
+    let dir = temp_dir();
+    std::fs::write(dir.join("u.json"), "{\"id\": 1}").unwrap();
+    let script = |mock: &str| {
+        format!(
+            "def m as mock(GET, \"/u\"){mock}\n\
+             def res as response(request(GET).path(\"https://a.example/u\").with_mocks(m).do())\n\
+             assert(res.status() == 404 and res.json(\"$.id\") == 1)"
+        )
+    };
+
+    let error = interpret_error(&script(".body_from(\"u.json\")"), dir.as_path());
+    assert!(error.to_string().contains("no reply configured"), "{error}");
+    let error = interpret_error(&script(".body_from(\"u.json\").then_reply(404)"), dir.as_path());
+    assert!(error.to_string().contains("must come after .reply(...)"), "{error}");
+
+    // The status may come before or after the body.
+    for mock in [".body_from(\"u.json\").reply(404)", ".fail(404).body_from(\"u.json\")"] {
+        interpreter_after(&script(mock), dir.as_path());
+    }
+}

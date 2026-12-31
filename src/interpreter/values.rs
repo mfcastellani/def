@@ -2,11 +2,17 @@ use std::path::{Path, PathBuf};
 
 use crate::ast::{AssignmentOperator, BinaryOperator, MatchPattern, Type, UnaryOperator};
 use crate::error::{DefError, DefResult, ErrorCode};
+use crate::session::Session;
 use chrono::Local;
 
 use crate::value::{FileValue, ResponseValue, Value};
 
-pub(super) fn call_integer_method(n: i64, name: &str, args: Vec<Value>) -> DefResult<Value> {
+pub(super) fn call_integer_method(
+    n: i64,
+    name: &str,
+    args: Vec<Value>,
+    session: &Session,
+) -> DefResult<Value> {
     match name {
         "random" => {
             if args.len() != 2 {
@@ -32,8 +38,7 @@ pub(super) fn call_integer_method(n: i64, name: &str, args: Vec<Value>) -> DefRe
                     "integer.random: min ({min}) must be <= max ({max})"
                 )));
             }
-            use rand::Rng;
-            Ok(Value::Integer(rand::thread_rng().gen_range(min..=max)))
+            Ok(Value::Integer(session.random_between(min, max)))
         }
         "to_string" => {
             if !args.is_empty() {
@@ -51,7 +56,12 @@ pub(super) fn call_integer_method(n: i64, name: &str, args: Vec<Value>) -> DefRe
     }
 }
 
-pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResult<Value> {
+pub(super) fn call_float_method(
+    f: f64,
+    name: &str,
+    args: Vec<Value>,
+    session: &Session,
+) -> DefResult<Value> {
     match name {
         "random" => {
             if args.len() != 2 {
@@ -79,8 +89,7 @@ pub(super) fn call_float_method(f: f64, name: &str, args: Vec<Value>) -> DefResu
                     "float.random: min ({min}) must be <= max ({max})"
                 )));
             }
-            use rand::Rng;
-            Ok(Value::Float(rand::thread_rng().gen_range(min..=max)))
+            Ok(Value::Float(session.random_between(min, max)))
         }
         "to_string" => {
             if !args.is_empty() {

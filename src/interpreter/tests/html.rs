@@ -303,3 +303,34 @@ fn form_from_url_encodes_special_characters() {
         other => panic!("expected request, got {other:?}"),
     }
 }
+
+#[test]
+fn form_from_fills_variables_registered_before_or_after() {
+    let dir = temp_dir();
+    fs::write(dir.join("f.fdef"), "user: {{user}}\nnote: a&b\n").unwrap();
+
+    for calls in [".form_from(\"f.fdef\").with_var(user)", ".with_var(user).form_from(\"f.fdef\")"] {
+        let interpreter = interpreter_after(
+            &format!("def user as string(\"ana & é\")\ndef r as request(POST)\nr{calls}"),
+            dir.as_path(),
+        );
+        match interpreter.variables.get("r") {
+            Some(Value::Request(req)) => {
+                assert_eq!(req.body.as_deref(), Some("user=ana+%26+%C3%A9&note=a%26b"), "{calls}");
+            }
+            other => panic!("expected request, got {other:?}"),
+        }
+    }
+}
+
+#[test]
+fn form_from_reports_a_placeholder_without_variable() {
+    let dir = temp_dir();
+    fs::write(dir.join("f.fdef"), "user: {{user}}\n").unwrap();
+    let error = interpret_error(
+        "request(POST).path(\"https://api.example.com\").form_from(\"f.fdef\").do()",
+        dir.as_path(),
+    )
+    .to_string();
+    assert!(error.contains("form field 'user' contains unresolved template variable '{{user}}'"), "{error}");
+}

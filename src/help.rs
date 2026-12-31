@@ -23,19 +23,30 @@ pub fn print_help() {
     text("Commands:");
     text("  run    <file>  Execute a .def script");
     text("  check  <file>  Validate without hitting the network (dry-run)");
+    text("  parse  <cmd>   Turn a curl or wget command into a .def script");
     text("  server <file>  Start a local HTTP mock server from a .def file");
     text("  lsp            Start the language server (used by editor extensions)");
     text("  help   [topic] Show language help topics");
     println!();
     text("Options:");
-    text("  --version   Print the version number");
-    text("  --help      Show this help message");
+    text("  --param KEY=VALUE   run, check: pass a parameter to the script (repeatable)");
+    text("  --format FORMAT     check: text or json; run: text, json or junit");
+    text("  --seed NUMBER       run, check: random() returns the same values on every run");
+    text("  --update-snapshots  run: re-record snapshots");
+    text("  --allow-net, --allow-read, --allow-write, --allow-env, --sandbox");
+    text("                      run, check: limit what a script may touch ('def help run')");
+    text("  --port NUMBER       server: port to listen on (default 8765)");
+    text("  --version           Print the version number");
+    text("  --help              Show this help message");
     println!();
     text("Topics:");
     text("  reference      The whole language on one page, for AI assistants and quick lookup");
     text("  array          Ordered collection of values with indexed access and iteration");
+    text("  boolean        true and false, comparisons, and the and/or/not operators");
     text("  const          Immutable variable bindings — prevent reassignment after definition");
     text("  range          Generate an array of consecutive integers with range(start..end)");
+    text("  run            Run a script; JSON and JUnit results for CI and AI agents");
+    text("  parse          Turn a curl or wget command into a script");
     text("  assert         Abort execution when a boolean expression is false");
     text("  body           Request bodies from .jdef (JSON) and .tdef (text) template files");
     text("  check          Validate a script offline: every path, mocks, snapshots (dry-run)");
@@ -70,11 +81,18 @@ pub fn print_help() {
     text("  tuple          Key/value pairs used for headers and query parameters");
     println!();
     text("Aliases:");
+    text("  all, llm                     → reference");
+    text("  while, for                   → loops");
     text("  hdef                         → headers");
     text("  qdef                         → query_string");
     text("  jdef, tdef, text             → body");
+    text("  fdef                         → form");
     text("  json_assertions, jsonpath    → json");
     text("  xdef, xml_ns, namespaces     → xml");
+    text("  files, text_files            → file");
+    text("  from_cmd_param, cmdparam     → params");
+    text("  curl, wget                   → parse");
+    text("  nil                          → null");
     println!();
     text("Run 'def help <topic>' for details and examples.");
     text("Run 'def help about' for information about DefLang.");
@@ -84,7 +102,10 @@ pub fn print_topic(topic: &str) {
     match topic {
         "about" => print_about(),
         "reference" | "all" | "llm" => print!("{}", crate::reference::TEXT),
+        "run" => print_run(),
+        "parse" | "curl" | "wget" => print_parse(),
         "array" => print_array(),
+        "boolean" => print_boolean(),
         "const" => print_const(),
         "range" => print_range(),
         "assert" => print_assert(),
@@ -153,13 +174,16 @@ fn print_about() {
     text("  datetime   Current system date and time");
     text("  request    HTTP request builder");
     text("  response   HTTP response with status, headers, and body");
+    text("  mock       Pre-configured answer to matching requests");
+    text("  file       Text file, opened to read, write or append");
     section("FEATURES");
     text("  · User-defined functions with typed parameters");
     text("  · Module system via imported()");
-    text("  · if/else, for, match control flow with block scope");
+    text("  · if/else, for, while, match control flow with block scope");
     text("  · Full HTTP client: GET, POST, PUT, PATCH, DELETE");
-    text("  · Template files for headers (.hdef), query strings (.qdef),");
-    text("    JSON bodies (.jdef), and text bodies (.tdef)");
+    text("  · Mocks, a local mock server, and recorded response snapshots");
+    text("  · Template files for headers (.hdef), query strings (.qdef), forms (.fdef),");
+    text("    and JSON (.jdef), XML (.xdef) and text (.tdef) bodies");
     text("  · Environment variable loading from .edef files");
     text("  · String interpolation with {{expression}} placeholders in any string literal");
     section("INSTALL");
@@ -171,6 +195,60 @@ fn print_about() {
 }
 
 // ── topics ────────────────────────────────────────────────────────────────────
+
+fn print_parse() {
+    text("PARSE  (def parse)");
+    section("DESCRIPTION");
+    text("  Turns a curl or wget command into a script that sends the same request.");
+    text("  The body, if any, goes to a file next to it (.fdef, .jdef, .xdef, .tdef).");
+    text("  The first run records the response under snapshots/; later runs replay it");
+    text("  without network. 'def run FILE --update-snapshots' calls the API again.");
+    section("SYNTAX");
+    text("  def parse curl https://api.example.com/users -H 'Accept: application/json'");
+    text("  def parse -o users wget -qO- https://api.example.com/users");
+    text("  def parse 'curl https://api.example.com/users'     One quoted string");
+    text("  def parse -                                        The command from stdin");
+    section("OPTIONS (before the command)");
+    text("  -o, --output FILE   Name of the script (default: from the method and URL)");
+    text("  --force             Replace existing files");
+    section("NOTES");
+    text("  Options with no equivalent that could change the outcome (-k, --proxy) are");
+    text("  left out with a note; those the request needs (-F, --digest) are errors.");
+    text("  Credentials are copied into the script: use from_env_var before sharing it.");
+}
+
+fn print_run() {
+    text("RUN  (def run)");
+    section("DESCRIPTION");
+    text("  Executes a script for real: requests reach the network, files are written.");
+    text("  Stops at the first error. Exits with code 0 on success, 1 on error.");
+    section("SYNTAX");
+    text("  def run <file.def>");
+    text("  def run <file.def> --param KEY=VALUE    See 'def help params'");
+    text("  def run <file.def> --seed NUMBER        random() returns the same values each time");
+    text("  def run <file.def> --update-snapshots   Re-record snapshots");
+    text("  def run <file.def> --format json        One JSON object with every assertion");
+    text("  def run <file.def> --format junit       The same as JUnit XML, for CI");
+    section("PERMISSIONS");
+    text("  Without these options a script may do everything. With any of them, only");
+    text("  what they allow, plus reading its own folder:");
+    text("  --allow-net=HOST,...     api.example.com, localhost:3000, *.example.com");
+    text("  --allow-read=PATH,...    Files and folders outside the script's own");
+    text("  --allow-write=PATH,...   Files and folders, snapshots included");
+    text("  --allow-env=NAME,...     Environment variables");
+    text("  --sandbox                Allow nothing more");
+    text("  Without a value (--allow-net) an option allows everything of its kind.");
+    text("  def check accepts them too.");
+    section("JSON");
+    text("  ok, duration_ms, passed, failed");
+    text("  assertions    kind, ok, message, file, line, column, source");
+    text("  errors        What stopped the script, in the same shape as def check");
+    text("  output        What the script printed");
+    text("  seed          Pass it as --seed to repeat the random values; null if none");
+    section("RANDOM VALUES");
+    text("  Without --seed each run picks a new seed. A run that fails after drawing");
+    text("  random values prints the seed that repeats them.");
+}
 
 fn print_check() {
     text("CHECK  (def check)");
@@ -253,6 +331,32 @@ fn print_array() {
     text("  assert(names.is_empty() == false)");
 }
 
+fn print_boolean() {
+    text("BOOLEAN");
+    section("DESCRIPTION");
+    text("  true or false. Conditions of if, while, assert and expect must be boolean:");
+    text("  numbers and strings are not converted.");
+    section("SYNTAX");
+    text("  def active as boolean(true)");
+    text("  def active as boolean              // defaults to false");
+    text("  def active as const boolean(true)  // immutable");
+    section("OPERATORS");
+    text("  and   True when both sides are true");
+    text("  or    True when at least one side is true");
+    text("  not   Negates. Binds tighter than ==: write not (a == b), or a != b");
+    text("  ==  !=            Any type; different types are never equal, except 1 == 1.0");
+    text("  <  >  <=  >=      Two numbers or two strings");
+    section("EXAMPLE");
+    text("  def status as integer(404)");
+    text("  def failed as boolean(status >= 400)");
+    text("");
+    text("  assert(failed and not (status == 500))");
+    text("");
+    text("  if failed or status == 0 (");
+    text("    print(\"request failed\")");
+    text("  )");
+}
+
 fn print_range() {
     text("RANGE");
     section("DESCRIPTION");
@@ -285,10 +389,10 @@ fn print_range() {
     text("  def slice as array");
     text("  slice = range(start..stop)   // [3, 4, 5, 6, 7]");
     section("ERRORS");
-    text("  · start > end          → runtime error: range start (...) must not be greater than end");
-    text("  · non-integer bounds   → runtime error: range bounds must be integers");
-    text("  · more than 10,000,000 elements → runtime error (use while do instead)");
-    text("  · wrong argument form  → runtime error: range expects a range expression like range(1..5)");
+    text("  · start > end          → range start (...) must not be greater than end");
+    text("  · non-integer bounds   → range bounds must be integers");
+    text("  · more than 10,000,000 elements → error (use while do instead)");
+    text("  · wrong argument form  → range expects a range expression like range(1..5)");
 }
 
 fn print_assert() {
@@ -296,9 +400,9 @@ fn print_assert() {
     section("DESCRIPTION");
     text("  Evaluates a boolean expression and aborts execution with an error if the");
     text("  result is false. Use assert to validate API responses and intermediate state.");
-    text("  A failed assertion prints 'runtime error: assertion failed' and exits.");
+    text("  A failed assertion stops the script with error[assertion-failed].");
     text("  An optional second argument adds a message to the failure:");
-    text("  'runtime error: assertion failed: <message>'. The message is a string");
+    text("  'assertion failed: <message>'. The message is a string");
     text("  (with {{expression}} interpolation) evaluated only when the check fails.");
     section("SYNTAX");
     text("  assert(boolean_expression)");
@@ -321,7 +425,7 @@ fn print_assert() {
 }
 
 fn print_body() {
-    text("BODY  (aliases: jdef, tdef, json, text)");
+    text("BODY  (aliases: jdef, tdef, text)");
     section("DESCRIPTION");
     text("  Sends a request body loaded from a template file. Two formats are covered");
     text("  here: .jdef for JSON and .tdef for plain text. Both support {{variable}}");
@@ -338,9 +442,8 @@ fn print_body() {
     text("  Note: bare {{user_id}} (no quotes) renders as a JSON number.");
     section(".TDEF FORMAT");
     text("  Plain text with {{variable}} placeholders.");
-    text("  Lines starting with // or # are treated as comments and stripped before sending.");
+    text("  Sent exactly as written. No comments: // and # lines are part of the body.");
     println!();
-    text("  // request body");
     text("  name: {{name}}");
     text("  purpose: HTTP testing");
     section("SYNTAX");
@@ -553,7 +656,7 @@ fn print_envvars() {
     text("       as-is and the .edef value is ignored (a warning is printed to stderr).");
     text("    2. Otherwise the value from the .edef file is loaded and used.");
     text("    3. If the variable is set in neither place, execution aborts with:");
-    text("       runtime error: environment variable 'X' is not set");
+    text("       error[runtime-error]: environment variable 'X' is not set");
     section(".EDEF FORMAT");
     text("  One NAME=value per line. // and # lines are comments.");
     println!();
@@ -570,7 +673,7 @@ fn print_envvars() {
     text("  def api_key as string().from_env_var(\"API_KEY\")");
     println!();
     text("  // Override at runtime without modifying the file:");
-    text("  // API_KEY=prod-secret def workflow.def");
+    text("  // API_KEY=prod-secret def run workflow.def");
     println!();
     text("  def res as response(");
     text("    request(GET)");
@@ -726,7 +829,7 @@ fn print_headers() {
     text("  )");
     println!();
     text("  assert(res.ok())");
-    text("  print(\"Authorization: {{res.header(\\\"authorization\\\")}}\")");
+    text("  print(res.body())   // httpbingo.org echoes the headers it received");
 }
 
 fn print_imported() {
@@ -890,7 +993,7 @@ fn print_mock() {
     println!();
     text("  BODY FROM FILE");
     text("    .body_from(\"file.jdef\")       Load response body from any text file (.jdef,");
-    text("                                  .tdef, .xdef, .json, .html, ...)");
+    text("                                  .tdef, .xdef, .json, .html, ...); needs .reply(status)");
     text("    .with_var(identifier)         Register a template variable for file templates");
     println!();
     text("  FROM A SNAPSHOT");
@@ -1054,7 +1157,7 @@ fn print_request() {
     text("                                   Unresolved {{placeholders}} abort at .do().");
     text("  .inspect()                       Print request details to stdout; returns self");
     text("  .form_from(path)                 Load form fields from a .fdef file; sets Content-Type: application/x-www-form-urlencoded");
-    text("  .snapshot()                      Save response snapshot to snapshots/ (once per URL)");
+    text("  .snapshot()                      Save the response under snapshots/ the first time");
     text("  .mock_with_snapshot()            Use saved response as mock; save on first run");
     text("  .retries(n)                      Retry up to n times on failure");
     text("  .fixed_backoff(ms)               Wait ms between retries (constant)");
@@ -1063,6 +1166,7 @@ fn print_request() {
     text("  .timeout(ms)                     Max time per attempt in milliseconds");
     text("  .timeout(ms, \"message\")          Max time per attempt; show message on failure");
     text("  .do()                            Send the request, return a response");
+    text("  .status()                        Status of the last .do(), on a request variable");
     section("EXAMPLE");
     text("  // GET with headers and query string");
     text("  def res as response(");
@@ -1115,7 +1219,7 @@ fn print_response() {
     text("  html_all(selector)    Array of text content for all matching elements");
     text("  html_attr(sel, attr)  Attribute value of the first matching element");
     text("  content_type()        Value of the Content-Type response header");
-    text("  header(name)          Value of a specific header (case-insensitive)");
+    text("  header(name)          Value of a header (case-insensitive), \"\" when absent");
     text("  headers()             All headers as an array of tuple(name, value)");
     text("  json(path)            Extract a value from a JSON body by JSONPath-like path");
     text("  json_exists(path)     True when the JSON path exists in the body");
@@ -1180,7 +1284,7 @@ fn print_server() {
     text("  def server <file> --port 3000  Start server on a custom port");
     section("MOCK SYNTAX");
     text("  Mocks are declared at the top level of the .def file using the same syntax");
-    text("  as inline mocks. They must have a .reply() or .fail() call.");
+    text("  as inline mocks. They must have a .reply(), .fail() or .from_snapshot() call.");
     println!();
     text("  def list_users as mock(GET, \"/users\")");
     text("    .header(\"Content-Type\", \"application/json\")");
@@ -1201,7 +1305,7 @@ fn print_server() {
     text("  If no mock matches: 404 listing the available mocks.");
     section("STARTUP VALIDATION");
     text("  The server refuses to start if:");
-    text("  - A mock has no .reply() or .fail() configured");
+    text("  - A mock has no .reply(), .fail() or .from_snapshot()");
     text("  - Two mocks have the same method, URL and conditions");
     section("REQUEST LOG");
     text("  Each request is logged to stdout:");
@@ -1379,7 +1483,7 @@ fn print_json() {
     section("EXAMPLE");
     text("  def m as mock(GET, \"https://api.example.com/users/1\")");
     text("    .header(\"Content-Type\", \"application/json\")");
-    text("    .reply(200, \"{id:1}\")   // body loaded from file in real use");
+    text("    .reply(200, \"\"\"{\"id\": 1, \"active\": true, \"address\": {\"city\": \"São Paulo\"}, \"roles\": [\"admin\"]}\"\"\")");
     println!();
     text("  def res as response(");
     text("    request(GET)");
@@ -1482,6 +1586,7 @@ fn print_xml() {
     text("  assert(not res.xml_exists(\"/user/email\"))");
     println!();
     text("  // Sending XML: .type(XML) sets Content-Type, or load a body from .xdef");
+    text("  def name as string(\"Marcelo\")");
     text("  request(POST)");
     text("    .path(\"https://api.example.com/users\")");
     text("    .body_from(\"user.xdef\")   // Content-Type inferred as application/xml");
@@ -1526,7 +1631,7 @@ fn print_expect() {
     text("  res.expect(ok).expect(status == 200).expect(duration < 5000)");
     println!();
     text("  // Error message when a predicate fails:");
-    text("  // runtime error: expect(status == 201) failed: status=200, ok=true, duration=142ms");
+    text("  // error[expectation-failed]: expect(status == 201) failed: status=200, ok=true, duration=142ms");
     section("SEE ALSO");
     text("  def help assert    Global assert() builtin");
     text("  def help response  Full list of response methods");
@@ -1559,10 +1664,11 @@ fn print_params() {
     text("  // --param start=2026-01-15  or  --param start=2026-01-15T10:30:00+00:00");
     section("ERRORS");
     text("  If the param is missing and no default is given:");
-    text("    runtime error: required param 'cpf' not provided — pass --param cpf=<value>");
+    text("    error[missing-param]: required param 'cpf' not provided");
+    text("      = hint: pass --param cpf=<value>");
     println!();
     text("  If the value cannot be parsed into the target type:");
-    text("    runtime error: cannot parse param 'count' value \"batata\" as integer");
+    text("    error[runtime-error]: cannot parse param 'count' value \"batata\" as integer");
     section("EXAMPLE");
     text("  // create_user.def");
     text("  def cpf   as string(from_cmd_param(\"cpf\",  \"111.222.333-44\"))");
@@ -1610,6 +1716,7 @@ fn print_inspect() {
     text("    [inspect] POST https://api.example.com/posts");
     text("      headers:");
     text("        Authorization: Bearer token");
+    text("        Content-Type: application/json");
     text("      body:");
     text("        {\"title\": \"DefLang post\"}");
     text("      vars:");
@@ -1778,7 +1885,7 @@ fn print_file() {
     section("EXAMPLE");
     text("  def out as file(WRITE).path(\"report.txt\")");
     text("  out.open()");
-    text("  out.write(\"status: {{res.status()}}\\n\")");
+    text("  out.write(\"status: ok\\n\")");
     text("  out.close()");
     println!();
     text("  def src as file(READ).path(\"report.txt\")");
@@ -1802,7 +1909,10 @@ fn print_null() {
     text("  value != null");
     text("  match value ( null => ..., _ => ... )");
     section("EXAMPLE");
-    text("  // {\"id\": 1, \"deleted_at\": null}");
+    text("  def m as mock(GET, \"/users/1\").reply(200, \"\"\"{\"id\": 1, \"deleted_at\": null}\"\"\")");
+    text("  def res as response(");
+    text("    request(GET).path(\"https://api.example.com/users/1\").with_mocks(m).do()");
+    text("  )");
     text("  assert(res.json(\"$.deleted_at\") == null)");
     text("  assert(res.json(\"$.id\") != null)");
     println!();
@@ -1832,12 +1942,14 @@ fn print_tuple() {
     println!();
     text("  // Tuples as request headers");
     text("  request(GET)");
+    text("    .path(\"https://httpbingo.org/get\")");
     text("    .header(tuple(\"Accept\", \"application/json\"))");
     text("    .header(tuple(\"Authorization\", \"Bearer token\"))");
     text("    .do()");
     println!();
     text("  // Tuples as query parameters");
     text("  request(GET)");
+    text("    .path(\"https://httpbingo.org/get\")");
     text("    .query_string(tuple(\"page\", \"1\"))");
     text("    .query_string(tuple(\"per_page\", \"20\"))");
     text("    .do()");
@@ -1938,4 +2050,144 @@ fn print_html() {
     section("SEE ALSO");
     text("  def help response   All response methods");
     text("  def help json       JSON path assertions");
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::{HashMap, HashSet};
+    use std::path::Path;
+
+    use regex::Regex;
+
+    const DOCS: &[(&str, &str)] = &[
+        ("README.md", include_str!("../README.md")),
+        ("llms.txt", include_str!("../llms.txt")),
+        ("docs/cli.md", include_str!("../docs/cli.md")),
+        ("docs/envvars.md", include_str!("../docs/envvars.md")),
+        ("docs/imports.md", include_str!("../docs/imports.md")),
+        ("docs/json.md", include_str!("../docs/json.md")),
+        ("docs/language.md", include_str!("../docs/language.md")),
+        ("docs/mocks.md", include_str!("../docs/mocks.md")),
+        ("docs/params.md", include_str!("../docs/params.md")),
+        ("docs/reference.md", include_str!("../docs/reference.md")),
+        ("docs/requests.md", include_str!("../docs/requests.md")),
+        ("docs/text_files.md", include_str!("../docs/text_files.md")),
+        ("docs/xml.md", include_str!("../docs/xml.md")),
+    ];
+
+    /// This file without its tests.
+    fn source() -> &'static str {
+        include_str!("help.rs").split("#[cfg(test)]").next().unwrap()
+    }
+
+    /// The names `def help <name>` accepts, one list per topic.
+    fn topics() -> Vec<Vec<String>> {
+        let arm = Regex::new(r#"(?m)^        ("[a-z_]+"(?: \| "[a-z_]+")*) => "#).unwrap();
+        arm.captures_iter(source())
+            .map(|c| c[1].split(" | ").map(|name| name.trim_matches('"').to_string()).collect())
+            .collect()
+    }
+
+    /// What a help function prints: (function name, text).
+    fn pages() -> Vec<(String, String)> {
+        let line = Regex::new(r#"(?m)^    (?:text|section)\("(.*)"\);$|^    (println!\(\);)$"#).unwrap();
+        source()
+            .split("\nfn print_")
+            .skip(1)
+            .map(|function| {
+                let name = function.split('(').next().unwrap().to_string();
+                let lines: Vec<_> = line
+                    .captures_iter(function)
+                    .map(|c| unescape(c.get(1).map_or("", |text| text.as_str())))
+                    .collect();
+                (name, lines.join("\n"))
+            })
+            .collect()
+    }
+
+    fn unescape(literal: &str) -> String {
+        let mut text = String::new();
+        let mut chars = literal.chars();
+        while let Some(c) = chars.next() {
+            text.push(match c {
+                '\\' => match chars.next() {
+                    Some('n') => '\n',
+                    Some(escaped) => escaped,
+                    None => '\\',
+                },
+                c => c,
+            });
+        }
+        text
+    }
+
+    #[test]
+    fn every_topic_and_alias_is_listed() {
+        let index = source().split("text(\"Topics:\")").nth(1).unwrap();
+        let (listed, aliases) = index.split_once("text(\"Aliases:\")").unwrap();
+        let aliases = aliases.split("pub fn").next().unwrap();
+        let cli_list = DOCS
+            .iter()
+            .find_map(|(_, text)| text.lines().find(|line| line.starts_with("Available topics:")))
+            .expect("docs/cli.md lists the topics");
+        for names in topics() {
+            let topic = &names[0];
+            assert!(cli_list.contains(&format!("`{topic}`")), "'{topic}' missing from docs/cli.md");
+            assert!(
+                topic == "about" || listed.contains(&format!("text(\"  {topic} ")),
+                "'{topic}' missing from the topics of `def help`"
+            );
+            for alias in &names[1..] {
+                let word = Regex::new(&format!(r"\b{alias}\b[^→\n]*→ {topic}\b")).unwrap();
+                assert!(word.is_match(aliases), "alias '{alias}' of '{topic}' missing from `def help`");
+            }
+        }
+    }
+
+    #[test]
+    fn every_topic_mentioned_exists() {
+        let known: HashSet<String> = topics().into_iter().flatten().collect();
+        let mention = Regex::new(r"\bdef help ([a-z_]+)").unwrap();
+        for (file, text) in DOCS.iter().copied().chain([("src/help.rs", source())]) {
+            for topic in mention.captures_iter(text).map(|c| c[1].to_string()) {
+                assert!(known.contains(&topic), "{file} mentions 'def help {topic}', which doesn't exist");
+            }
+        }
+    }
+
+    /// The EXAMPLE of each topic must pass `def check`, apart from files that
+    /// don't exist here.
+    #[test]
+    fn every_example_passes_check() {
+        // Shell sessions, or scripts that are about files.
+        let skipped = ["check", "server", "envvars", "file", "imported"];
+        let heading = Regex::new(r"(?m)^[A-Z][A-Z ]+$").unwrap();
+        let mut checked = 0;
+        for (name, page) in pages() {
+            let Some((_, rest)) = page.split_once("\nEXAMPLE\n") else { continue };
+            if skipped.contains(&name.as_str()) {
+                continue;
+            }
+            let example = heading.split(rest).next().unwrap();
+            let report = crate::checker::check_source(example, Path::new("."), "example.def", HashMap::new());
+            let errors: Vec<_> = report
+                .diagnostics
+                .iter()
+                .filter(|d| !d.message.contains("failed to read"))
+                .map(|d| d.render(Some(example), false))
+                .collect();
+            assert!(errors.is_empty(), "the example of 'def help {name}' fails:\n{}", errors.join("\n\n"));
+            checked += 1;
+        }
+        assert!(checked > 20, "only {checked} examples found");
+    }
+
+    /// Errors are shown as `error[code]: message`.
+    #[test]
+    fn errors_are_quoted_in_their_current_form() {
+        let old = Regex::new(r"(?:runtime|lexer|parser|request) error: ").unwrap();
+        for (file, text) in DOCS.iter().copied().chain([("src/help.rs", source())]) {
+            assert!(!old.is_match(text), "{file} quotes an error in the old form: {:?}", old.find(text));
+        }
+    }
 }

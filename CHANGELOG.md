@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.22.0
+
+### Added — scripts from curl and wget commands
+
+- **`def parse curl ...`** (or `wget`) writes the equivalent script, plus a file for the request body, with the response cached as a snapshot: the first run calls the API, later runs replay it. The command can also be a quoted string or come from stdin (`def parse -`). Options with no equivalent are reported, never silently dropped. See [CLI reference](docs/cli.md#parse).
+
+### Added — permissions, to run scripts you have not read
+
+- **`--allow-net=HOST`, `--allow-read=PATH`, `--allow-write=PATH`, `--allow-env=NAME` and `--sandbox`** (`def run` and `def check`) limit what a script may touch. Once any is given, everything else is denied with the new error code `permission-denied` and a hint naming the option that allows it; the script's own folder stays readable. Redirects and imported modules are held to the same limits. Without these options nothing changes. See [CLI reference](docs/cli.md#limiting-what-a-script-may-do).
+
+### Added — machine-readable run results
+
+- **`def run --format json`** prints one JSON object: every assertion that ran (`assert`, `expect`, `assert_snapshot`) with its position, source line and outcome, the error that stopped the script in the same shape as `def check --format json`, and what the script printed. **`--format junit`** prints the same as JUnit XML. See [CLI reference](docs/cli.md#run-results).
+
+### Added — reproducible random values
+
+- **`--seed NUMBER`** (`def run` and `def check`) makes `random()` return the same values on every run, imported modules included. Without it, a run that fails after drawing random values says which seed repeats them. See [CLI reference](docs/cli.md#repeating-random-values).
+
+### Changed
+
+- **A mock with `.body_from(...)` needs a `.reply(status)` or `.fail(status)`**: without one it answered with status `0`; now it is an error, in `def run`, `def check` and `def server`. If a script stops with `has no reply configured`, add `.reply(200)` to the mock.
+
+### Fixed
+
+- **Variables in form files**: with `.form_from("f.fdef").with_var(x)`, `{{x}}` was sent as literal text; it only worked with `.with_var` first. The order no longer matters, and a placeholder left without a variable is an error, as in the other template files.
+- **Help and docs reviewed against the implementation**: error messages are shown in their current form, examples in `def help` run, the lists of topics, aliases and options are complete, and there is a `def help boolean`.
+- **Documentation of `.tdef` files**: they are sent exactly as written. The docs said `//` and `#` lines were removed, but they are sent like any other.
+- **`inspect()` no longer breaks `def check --format json`**: its output was printed before the JSON object.
+- **A failed `expect` in a chain is underlined itself**: `res.expect(ok).expect(status == 201)` pointed at the first `expect` whichever one failed.
+
 ## 0.21.0
 
 ### Added — the language on one page, for AI assistants

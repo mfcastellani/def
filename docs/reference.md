@@ -10,9 +10,14 @@ Print it with `def help reference` (or `def help --all`).
 def check workflow.def --format json   # validate offline: every error at once, as JSON
 def run workflow.def                   # run for real (network, files)
 def run workflow.def --param env=staging
+def run workflow.def --seed 42         # random() returns the same values every time
+def run workflow.def --allow-net=api.example.com   # deny everything else: other hosts, writes, env
+def run workflow.def --format json     # result of every assertion, as JSON (or: junit)
 ```
 
-Write a script, run `def check --format json`, fix every error it lists (each has `code`, `line`, `column`, `message` and often a `hint`), repeat until `"ok": true`, then `def run`. `check` never touches the network: requests answered by a mock or a saved snapshot are checked for real; statements that read a live response are skipped.
+`def parse curl ...` (or `wget`) writes a script from a command, body file included.
+
+Write a script, run `def check --format json`, fix every error it lists (each has `code`, `line`, `column`, `message` and often a `hint`), repeat until `"ok": true`, then `def run`. `check` never touches the network: requests answered by a mock or a saved snapshot are checked for real; statements that read a live response are skipped. `run --format json` lists each executed assertion (`ok`, `line`, `source`, `message`), the error that stopped the script and its printed `output`.
 
 ## DefLang is not like other languages
 
@@ -97,7 +102,7 @@ total += 1
 total -= 1
 ```
 
-Defaults without an initializer: `integer` 0, `float` 0.0, `string` "", `boolean` false, `array` [], `datetime` now, `response` status 0.
+Defaults without an initializer: `integer` 0, `float` 0.0, `string` "", `boolean` false, `array` [], `tuple` `("", null)`, `datetime` now, `response` status 0.
 
 Types: `integer` (64-bit, overflow is an error), `float`, `string`, `boolean`, `array`, `tuple`, `datetime`, `response`, `request`, `mock`, `file`, `function`, `imported`, `envvars`.
 
@@ -295,6 +300,7 @@ Request builder:
 | `.mock_with_snapshot()`, `.mock_with_snapshot("name")` | replay the recorded response; record it if missing |
 | `.inspect()` | print the request |
 | `.do()` | send it; returns a `response` |
+| `.status()` | status of the last `.do()`, on a request kept in a variable |
 
 There is no inline request body: send one from a file with `.body_from("user.jdef")` (see [Template files](#template-files)) or `.form_from("login.fdef")`.
 
@@ -307,7 +313,7 @@ Response:
 | `status()`, `ok()` (2xx), `describe_status()` ("404 Not Found") | integer, boolean, string |
 | `duration()` (ms), `size()` (bytes) | integer |
 | `body()`, `body_contains(s)`, `body_matches(regex)` | string, boolean, boolean |
-| `header(name)` (case-insensitive), `headers()` (array of tuples), `content_type()` | string, array, string |
+| `header(name)` (case-insensitive, `""` if absent), `headers()` (array of tuples), `content_type()` | string, array, string |
 | `json(path)`, `json_exists(path)` | value, boolean |
 | `xml(path)`, `xml_all(path)`, `xml_attr(path, attr)`, `xml_attr_all(path, attr)`, `xml_exists(path)`, `xml_count(path)` | string, array, string, array, boolean, integer |
 | `xml_ns(prefix, uri)` | registers a namespace; own statement on a variable: `res.xml_ns("s", "uri")` |
@@ -343,7 +349,7 @@ Files with `{{variable}}` placeholders, filled only from `.with_var(variable)` (
 | `.hdef` | `Name: value` per line, `//` and `#` comments | `.headers_from()` |
 | `.qdef` | `name: value` per line | `.query_string_from()` |
 | `.jdef` | JSON | `.body_from()`, Content-Type JSON |
-| `.tdef` | text, `//` and `#` lines dropped | `.body_from()`, Content-Type text |
+| `.tdef` | text, sent as written (no comments) | `.body_from()`, Content-Type text |
 | `.xdef` | XML, sent as written | `.body_from()`, Content-Type XML |
 | `.fdef` | `key: value` per line | `.form_from()` |
 | `.edef` | `NAME=value` per line | `envvars("file.edef")` |
@@ -383,7 +389,7 @@ assert(res.status() == 503)
 |---|---|
 | `.reply(status)`, `.reply(status, body)`; `.fail(...)` is the same | the response |
 | `.header(name, value)`, `.headers_from("file.hdef")` | response headers |
-| `.body_from("file")` | body from any text file (placeholders from `.with_var`) |
+| `.body_from("file")` | body from any text file (placeholders from `.with_var`); needs a `.reply(status)` too |
 | `.with_var(variable)` | template variable |
 | `.when_query(name, value)`, `.when_header(name, value)`, `.when_body(text)`, `.when_json(path, value)` | only answer matching requests |
 | `.then_reply(...)`, `.then_fail(...)` | next response in a sequence; the last one repeats |
@@ -428,6 +434,8 @@ def retries as integer(from_cmd_param("retries", 3))
 
 Relative paths are resolved from the script's folder. Under `check`, files are read but never written.
 
+`--sandbox` and `--allow-net=HOST`, `--allow-read=PATH`, `--allow-write=PATH`, `--allow-env=NAME` (comma-separated lists; no value allows all) limit a script: once any is given, whatever is not allowed fails with `permission-denied`. Reading the script's own folder is always allowed.
+
 ## Errors
 
 Every error has a stable code, shown as `error[code]` and in the JSON `code` field:
@@ -451,6 +459,7 @@ Every error has a stable code, shown as `error[code]` and in the JSON `code` fie
 | `assertion-failed` | an `assert` was false |
 | `expectation-failed` | an `expect` was false |
 | `request-error` | a request could not be sent (network, timeout) |
+| `permission-denied` | not allowed by `--sandbox` or the `--allow-*` options |
 | `runtime-error` | any other runtime problem (division by zero, overflow, …) |
 
 ## A complete script

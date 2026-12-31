@@ -41,6 +41,7 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `.snapshot()` / `.snapshot("name")` | Save the response to `snapshots/` the first time (see [Snapshots](#snapshots)) |
 | `.mock_with_snapshot()` / `.mock_with_snapshot("name")` | Replay the snapshot if it exists; otherwise execute and save it |
 | `.do()`                        | Send the request and return a `response`                               |
+| `.status()`                    | HTTP status of the last `.do()`, on a request kept in a variable       |
 
 ## Response Methods
 
@@ -58,7 +59,7 @@ Supported HTTP methods: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, and any method 
 | `html_all(selector)`    | `array`    | text content of all elements matching the CSS selector |
 | `html_attr(selector, attr)` | `string` | attribute value of the first element matching the CSS selector |
 | `content_type()`        | `string`   | value of the `Content-Type` response header       |
-| `header(name)`          | `string`   | value of a specific response header (case-insensitive) |
+| `header(name)`          | `string`   | value of a specific response header (case-insensitive); `""` when absent |
 | `headers()`             | `array`    | all headers as `tuple(name, value)` elements      |
 | `json(path)`            | value      | extract a value from a JSON body by path          |
 | `json_exists(path)`     | `boolean`  | true when the JSON path exists in the body        |
@@ -165,10 +166,9 @@ def res as response(
 }
 ```
 
-`.tdef` — plain text with `{{variable}}` placeholders; `//` and `#` lines are stripped before sending:
+`.tdef` — plain text with `{{variable}}` placeholders, sent exactly as written. There are no comments: lines starting with `//` or `#` are part of the body:
 
 ```tdef
-// text body
 language: {{language}}
 purpose: HTTP testing
 ```
@@ -242,7 +242,8 @@ request(GET)
 If a `{{placeholder}}` in a template has no matching variable, `.do()` aborts with a clear error:
 
 ```
-runtime error: header 'Authorization' contains unresolved template variable '{{token}}' — register it with with_var(token)
+error[runtime-error]: header 'Authorization' contains unresolved template variable '{{token}}'
+  = hint: register it with with_var(token)
 ```
 
 ## Retry and Backoff
@@ -325,7 +326,7 @@ Fields available inside the predicate:
 When a predicate fails, the error includes the predicate text and current response values:
 
 ```
-runtime error: expect(status == 201) failed: status=200, ok=true, duration=142ms
+error[expectation-failed]: expect(status == 201) failed: status=200, ok=true, duration=142ms
 ```
 
 ## Debugging — inspect
@@ -351,6 +352,7 @@ Output:
 [inspect] POST https://api.example.com/posts
   headers:
     Authorization: Bearer token
+    Content-Type: application/json
   body:
     {"title": "DefLang post"}
   vars:
@@ -394,7 +396,7 @@ Later runs leave an existing snapshot untouched (use [`--update-snapshots`](#upd
 
 ### Names
 
-The name is **stable**: the same request always maps to the same files. It is built from the method, host, path and query parameters (sorted, so their order doesn't matter):
+The name is **stable**: the same request always maps to the same files. It is built from the method, host, port (if in the URL), path and query parameters (sorted, so their order doesn't matter):
 
 | Request | Snapshot name |
 |---|---|
@@ -479,7 +481,7 @@ res.assert_snapshot()  // checks the structure on every run
 A failure lists every difference:
 
 ```
-runtime error: assert_snapshot failed for snapshots/get-api-example-com-users-1:
+error[runtime-error]: assert_snapshot failed for snapshots/get-api-example-com-users-1:
   $.user.id: expected number, got string
   $.user: missing field "email"
 ```

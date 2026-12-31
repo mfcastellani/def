@@ -7,7 +7,7 @@ DefLang is not like other languages in a few places (no `{ }` blocks, no `else i
 ## Reference
 
 - [Language reference](docs/reference.md): the whole language on one page, also printed by `def help reference`
-- [CLI reference](docs/cli.md): `run`, `check` (including JSON output and error codes), `server`, `help`
+- [CLI reference](docs/cli.md): `run`, `check` (including JSON output and error codes), `parse` (curl to script), `server`, `help`, results as JSON, running with limited permissions
 
 ## Optional
 

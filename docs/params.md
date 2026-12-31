@@ -32,7 +32,8 @@ If no default is provided and the parameter is not passed, execution aborts with
 
 ```def
 def cpf as string(from_cmd_param("cpf"))
-// runtime error: required param 'cpf' not provided — pass --param cpf=<value>
+// error[missing-param]: required param 'cpf' not provided
+//   = hint: pass --param cpf=<value>
 ```
 
 ## Type Errors
@@ -41,7 +42,7 @@ If the parameter value cannot be parsed into the target type, execution aborts:
 
 ```bash
 def run script.def --param count=batata
-# runtime error: cannot parse param 'count' value "batata" as integer
+# error[runtime-error]: cannot parse param 'count' value "batata" as integer
 ```
 
 ## Scope
